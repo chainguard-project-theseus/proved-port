@@ -130,7 +130,10 @@ issue or PR.
   discharged by Kani, or a row of verus/REACH with a reason; a new row is
   marked `new`.
 - **Mutants.** Each theorem lists the mutants that show its statement says
-  something, and what refused each.
+  something, and what refused each. The mutants are a list in the tree,
+  `verus/mutants/<ID>.tsv`, which the `mutants` check runs at the pull
+  request's head (`make verus-mutants`); the theorem cites that run, not
+  a run nobody else can repeat.
 - Before calling a phase done, run this grep against the base: every new
   hit has a seam row and a reason.
 

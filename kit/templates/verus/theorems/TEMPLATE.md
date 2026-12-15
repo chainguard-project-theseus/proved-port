@@ -24,11 +24,20 @@ change to the table fails it.}
 ## Mutants
 
 Each mutant is a small change to the code or to the proof that a correct
-statement must refuse. List every one tried, and what refused it:
+statement must refuse. List every one tried, and what refused it. Each
+line starts with the mutant's name in the theorem's list,
+`verus/mutants/{ID}.tsv`, which holds its edits and the check that must
+refuse it; `make verus-mutants` and the `mutants` check run the list,
+and `make verus-mutants-check` fails while a name of the list is missing
+here (the kit's `mutants.sh` gives the list's form):
 
 - {MUTANT}: {Verus reports the postcondition `...` fails | the
   invariant `...` fails | test `...` fails}.
 - {MUTANT}: {WHAT_REFUSED_IT}.
+- {MUTANT}: equivalent: {WHY_NOTHING_HAS_TO_REFUSE_IT}.
+
+The mutants were run at {COMMIT}: {the mutants check of pull request
+#N | `make verus-mutants` there}, {K} killed, {E} equivalent.
 
 A statement no mutant can break says nothing; add the mutant that shows
 it does.

@@ -1,0 +1,113 @@
+# Proof mutants: each theorem's mutants, verus/mutants/<ID>.tsv beside
+# verus/theorems/<ID>.md, must be refused by the check each names (a
+# focused Verus run, a Kani harness, a test, the compiler or a make
+# target), or be recorded as equivalent. They run with the kit's
+# mutants.sh (`make verus-mutants`, from the theseus-proved-port
+# package; its header gives the list's form), which prints one line per
+# mutant, a table of theorem, mutant and outcome, and a summary that
+# names the commit and tree it read: the run a theorem's "Mutants"
+# section and its reviewers cite as "mutants run at this head".
+#
+# mutants runs the lists a pull request touches: a list it adds or
+# changes, a theorem file it changes, and a list one of whose edits is
+# in a file it changes (`--changed` with the pull request's base,
+# CHAINGUARD_BASE_REVISION, which the check passes as VERUS_BASE, as the
+# verus check does). With none, it passes and says so. mutants-check
+# runs `make verus-mutants-check` on every pull request: no cargo runs,
+# and it fails when an edit no longer applies (the code under a mutant
+# moved) or a mutant is missing from its theorem's "Mutants" section, so
+# the pull request that moves the code learns which lines went stale.
+#
+# Both are call checks (ci/kit-calls.rules): they set no variable but
+# VERUS_THREADS and VERUS_BASE, and run on every pull request, never
+# only when some paths change. Two ways out of those rules, each the
+# port's own choice, said in ci/kit-calls.rules beside the line it
+# deletes:
+#   - A port whose selected mutants outgrow the timeout splits mutants
+#     between instances, a foreach of MUTANTS_SHARD of MUTANTS_SHARDS
+#     (mutant k to shard ((k-1) mod SHARDS)+1). kit-calls refuses every
+#     MUTANTS_ variable, since it cannot tell that the instances cover
+#     every mutant, so the port deletes mutants' call line, as it does
+#     kani's when it splits Kani (verus.yaml's header).
+#   - mutants-all below, commented, runs every list on request only
+#     (label a pull request ci/run:mutants-all, or `chainctl checks run
+#     . --check mutants-all`): for a change that touches many theorems,
+#     or after a kit bump. A check that runs only on request cannot be a
+#     call check, so it gets no call line.
+#
+# Shape: as verus.yaml's verus check, arm64 on large-arm64, crates.io
+# only, no secret. Each mutant's check runs under MUTANTS_TIMEOUT
+# seconds (the runner's default, 1800); a hang is a TIMEOUT and fails
+# the run, never a kill. A port whose proved code differs by target
+# (verus-amd64 in verus.yaml) uncomments mutants-amd64 below and adds
+# its call line.
+#
+# Every check here is in the port from its first commit, like those of
+# verus.yaml (kit/templates/README.md, "The required Verus check set"):
+# with no list yet, mutants and mutants-check pass with nothing to run.
+#
+# The packages are verus.yaml's, pinned to the same releases (bump them
+# together): verus and kani for the kills, theseus-proved-port for the
+# runner and the make targets, git for the copy of the tree and the
+# diff against the base. A port that leaves Kani out (verus.yaml's
+# header) leaves `kani~{KANI_RELEASE}` out here too.
+version: 1
+
+environment:
+  packages: [verus~{VERUS_RELEASE}, kani~{KANI_RELEASE}, theseus-proved-port~{KIT_VERSION}, build-base, busybox, make, git]
+
+checks:
+  mutants:
+    description: >-
+      make verus-mutants: the proof mutants of the theorems this pull
+      request touches, at its head, each refused by the check its list
+      names or recorded as equivalent.
+    trigger: [presubmit]
+    resources: large-arm64
+    timeout: 60m
+    network: &crates
+      egress: [index.crates.io, static.crates.io]
+    cmd: &changed
+      - sh
+      - -c
+      # Checks sets the base on a pull request (CHAINGUARD_BASE_REVISION,
+      # a reserved variable); a run without one fails rather than pick no
+      # list.
+      - make verus-mutants VERUS_THREADS="${CG_CPUS:-}" VERUS_BASE="${CHAINGUARD_BASE_REVISION:?no base revision to select the changed lists with}"
+
+  # The multi-architecture variant: the same mutants on amd64, beside
+  # mutants, for proved code that differs by target.
+  #
+  # mutants-amd64:
+  #   description: >-
+  #     make verus-mutants on amd64: the same mutants as mutants, for
+  #     proved code that differs by target.
+  #   trigger: [presubmit]
+  #   resources: large-amd64
+  #   timeout: 60m
+  #   network: *crates
+  #   cmd: *changed
+
+  mutants-check:
+    description: >-
+      make verus-mutants-check: every mutant list's edits still apply to
+      the tree and each mutant is in its theorem's Mutants section; no
+      cargo runs.
+    trigger: [presubmit]
+    timeout: 5m
+    cmd: [make, verus-mutants-check]
+
+  # Every list, on request only, in two shards (not a call check: see
+  # above).
+  #
+  # mutants-all:
+  #   when: {requested: true}
+  #   description: >-
+  #     make verus-mutants over every list, one shard of them.
+  #   resources: large-arm64
+  #   timeout: 60m
+  #   network: *crates
+  #   foreach:
+  #     - {name: shard-1, vars: {MUTANTS_SHARD: "1", MUTANTS_SHARDS: "2"}}
+  #     - {name: shard-2, vars: {MUTANTS_SHARD: "2", MUTANTS_SHARDS: "2"}}
+  #   cmd: [sh, -c, 'make verus-mutants VERUS_THREADS="${CG_CPUS:-}"']

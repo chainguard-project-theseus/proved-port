@@ -13,6 +13,76 @@ it as `tag vX.Y.Z`. The deps agent's kit entry
 notes say, it ends with `make verus-headers`, taking the kit's text
 where it reports drift.
 
+## 0.4.14
+
+### Changes
+
+- Proof mutants run from a list in the port's tree (#284). The package
+  installs `make/mutants.sh`, and `proved-port.mk` has `make
+  verus-mutants` and `make verus-mutants-check`. A theorem's mutants
+  are `verus/mutants/<ID>.tsv` beside `verus/theorems/<ID>.md`, one
+  tab-separated line per edit: `MUTANT FILE FROM TO KILL [PASS]`, with
+  `FILE#N/M` for the Nth of M occurrences of FROM, `\n`, `\t` and `\\`
+  in FROM and TO, and several lines with one MUTANT for a mutant of
+  several edits. KILL is `verus CRATE [MODULE]` (a focused `cargo verus
+  focus` run with the port's `VERUS_CARGO_FLAGS`, `VERUS_FLAGS` and
+  `VERUS_THREADS` reports an error), `kani CRATE HARNESS` (kani.sh with
+  `KANI_HARNESS`), `test CRATE [FILTER]`, `build CRATE` (the compiler
+  refuses it), `make TARGET`, or `equivalent: REASON`; PASS names checks
+  the mutant must pass first. The runner copies the tracked tree, runs
+  each distinct check once on the unmutated copy (exit 2 if one fails),
+  then each mutant under `MUTANTS_TIMEOUT` seconds (1800), restoring
+  and comparing its files after it. It prints `KILLED`, `SURVIVED`,
+  `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
+  mutant and outcome, and a summary naming the commit and tree, and
+  exits 0 only when every mutant is killed by its KILL or equivalent.
+  `MUTANTS_BASE=<rev>`, else `VERUS_BASE=<rev>` (not `none`), runs
+  only the lists a change since it touches (the list, its theorem
+  file, or a file it edits); `MUTANTS_JOBS`
+  runs mutants at once in their own copies, and
+  `MUTANTS_SHARD`/`MUTANTS_SHARDS` split them. Every mutant must be
+  named in its theorem's `## Mutants` section. `make
+  verus-mutants-check` runs no cargo: it checks each line's form and
+  that each edit still applies to the tree.
+- A check template, `templates/.chainguard/ci/mutants.yaml` (#284):
+  `mutants` runs the lists a pull request touches at its head, passing
+  its base as `VERUS_BASE`, on large-arm64 with verus.yaml's packages;
+  `mutants-check` runs `make verus-mutants-check` on every pull
+  request. Both are call checks, with lines in the template's
+  `ci/kit-calls.rules`. A commented `mutants-all` runs every list in
+  two shards on request (`ci/run:mutants-all`); a port that uncomments
+  it, or splits `mutants` with a foreach of `MUTANTS_SHARD`, gives
+  that check no call line. The
+  theorem template's Mutants section names each mutant by its list's
+  name and cites the run's commit; AGENTS.md's Mutants rule points at
+  the list; the deps template's toolchain entry and `env/dev.yaml` name
+  mutants.yaml beside verus.yaml.
+- `make kit-calls` (`proved-port-calls`) counts `MUTANTS_` among the
+  kit's variables, which a call rule may not let a check set (#284).
+
+### Porting notes
+
+1. Nothing to change: a port with no `verus/mutants/` runs as before.
+2. To run proof mutants in CI, copy
+   `/usr/share/proved-port/templates/.chainguard/ci/mutants.yaml` to
+   `.chainguard/ci/mutants.yaml`, with `{VERUS_RELEASE}`,
+   `{KANI_RELEASE}` and `{KIT_VERSION}` as verus.yaml has them (no Kani
+   package for a port without Kani). Its checks pass with nothing to
+   run until the first list. Add `call mutants verus-mutants` and
+   `call mutants-check verus-mutants-check` to `ci/kit-calls.rules`.
+   Add its packages to the development
+   sessions' environment if they are not there already. Once added,
+   `mutants` and `mutants-check` stay: Checks refuses a change that
+   deselects a check.
+3. Then write each theorem's mutants as `verus/mutants/<ID>.tsv` (the
+   header of `/usr/share/proved-port/make/mutants.sh` gives the form)
+   and run `make verus-mutants-check`: every mutant must appear as a
+   word in the theorem's `## Mutants` section. A port's own mutant
+   script, or a list for an interim check in the same form, moves to
+   the kit's runner by deleting the script and calling `make
+   verus-mutants VERUS_BASE="${CHAINGUARD_BASE_REVISION:?}"` from the
+   check, as the template's `mutants` does.
+
 ## 0.4.13
 
 ### Changes

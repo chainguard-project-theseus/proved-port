@@ -133,6 +133,7 @@ are developed in private repositories.
 | `.chainguard/ci/lint.yaml` | rustfmt, clippy, the source rules (`make lint-unsafe`, `make kit-calls` over `ci/kit-calls.rules`, `ci/header-check.sh`), shellcheck from the packaged `shellcheck~` | the PCRE2 and Expat ports; shellcheck as the zlib port |
 | `.chainguard/ci/test.yaml` | cargo test and `ci/abi.sh` on amd64 and arm64; msrv on the `rust-version` toolchain | the PCRE2, Expat and zlib ports |
 | `.chainguard/ci/verus.yaml` | `verus` and `kani` against the pull request's base; `verus-main` and `kani-main` on main, `verus-main` against the start of the push; one architecture (large-arm64, 60 and 30 minutes) by default, with a commented `verus-amd64` for proved code that differs by target | the PCRE2 port, challoc, the Expat port; `verus-amd64` as challoc's `verus-arm64` |
+| `.chainguard/ci/mutants.yaml` | the proof mutants (`make verus-mutants`, the kit's `mutants.sh`): `mutants` on the lists a pull request touches, `mutants-check` (`make verus-mutants-check`, no cargo) on every pull request, both call checks in `ci/kit-calls.rules`; verus.yaml's packages and class, with a commented `mutants-amd64` and a commented `mutants-all` (every list, in two shards, on request) | the libxml2 port's interim check (its lists in `verus/mutants/<ID>.tsv`) |
 | `.chainguard/ci/fuzz.yaml` | `fuzz`, `fuzz-diff` and `fuzz-abi` on request, each fuzzer after its self-test; `known-citations` on every pull request | the PCRE2 and Expat ports |
 | `.chainguard/ci/conformance.yaml` | the deviations ratchet on both architectures; `differential` on request | the PCRE2, zlib and Expat ports |
 | `.chainguard/ci/consumers.yaml` | one instance per consumer, on request | the PCRE2, zlib and Expat ports |
@@ -172,6 +173,8 @@ but has no gate there until it does. From the first commit:
 | `.chainguard/ci/verus.yaml` | `kani` (`make kani`), for a port that will discharge seams with Kani | presubmit |
 | `.chainguard/ci/verus.yaml` | `kani-main` (`make kani`), likewise | postsubmit |
 | `.chainguard/ci/test.yaml` | `msrv` (`cargo build --release` on the `rust-version` toolchain) | presubmit, postsubmit |
+| `.chainguard/ci/mutants.yaml` | `mutants` (`make verus-mutants` on the lists the pull request touches) | presubmit |
+| `.chainguard/ci/mutants.yaml` | `mutants-check` (`make verus-mutants-check`) | presubmit |
 
 Each passes on a port with no proofs yet:
 
@@ -184,6 +187,9 @@ Each passes on a port with no proofs yet:
   the counter reads as no verified function; the counter's
   `a_port_with_no_proofs_passes_at_floor_zero` test holds both that and
   statistics with no module times.
+- `mutants` and `mutants-check` pass with nothing to run while
+  `verus/mutants/` holds no list, and `mutants` also when a pull request
+  touches none of the lists (`mutants.sh` says so).
 - `kani` and `kani-main` fail when the selection has no harnesses,
   since cargo kani passes a crate with none and so would check nothing.
   A port with no harnesses yet declares it in its Makefile, before the
