@@ -61,8 +61,8 @@
 #
 # A run copies the tracked tree (the working tree's tracked files, as
 # `git stash create` records them, or HEAD when nothing changed) to a
-# directory under MUTANTS_WORK (default TMPDIR, else /tmp), runs each
-# distinct check of the selected mutants once on the unmutated copy
+# directory under MUTANTS_WORK (default mktemp's, TMPDIR or /tmp), runs
+# each distinct check of the selected mutants once on the unmutated copy
 # (each must pass, else exit 2), then for each mutant: applies its
 # edits, fails it when a FROM does not occur as stated or an edit
 # changes nothing, runs PASS and then KILL, each under MUTANTS_TIMEOUT
@@ -113,7 +113,8 @@
 #                      and run shard MUTANTS_SHARD (1 to SHARDS); shard
 #                      0 prints the split and runs nothing
 #   MUTANTS_TIMEOUT    seconds each check of a mutant may take (1800)
-#   MUTANTS_WORK       where the copies go (TMPDIR, else /tmp)
+#   MUTANTS_WORK       where the copies go (mktemp's default: TMPDIR,
+#                      else /tmp)
 #   MUTANTS_KEEP       non-empty keeps the copies, and says where
 #   MUTANTS_CARGO_FLAGS  cargo flags for test and build checks
 #   VERUS_CARGO_FLAGS, VERUS_FLAGS, VERUS_THREADS
@@ -175,7 +176,11 @@ fi
 
 tab=$(printf '\t')
 us=$(printf '\037')
-tmp=$(mktemp -d "${MUTANTS_WORK:-${TMPDIR:-/tmp}}/mutants.XXXXXX") || exit 2
+if [ -n "${MUTANTS_WORK:-}" ]; then
+	tmp=$(mktemp -d "$MUTANTS_WORK/mutants.XXXXXX") || exit 2
+else
+	tmp=$(mktemp -d) || exit 2
+fi
 if [ -n "${MUTANTS_KEEP:-}" ]; then
 	trap 'echo "mutants: the copies are in $tmp" >&2' EXIT
 else

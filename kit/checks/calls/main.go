@@ -94,12 +94,12 @@
 // lower-case internal like verus_count_cmd): a name starting, in any
 // case, VERUS_, PROVED_PORT_, KANI_, UNSAFE_, NOALIAS_, CODEGEN_, PERF_,
 // SKIP_, GLIBC_MAX, KNOWN_, HEADER_CHECK_, ABI_ELF_, DEVIATIONS_,
-// CONSUMER, VERIFY, CI_, LINT_ or KIT_. The port's Makefile sets those, where a
+// CONSUMER, VERIFY, CI_, LINT_, KIT_ or MUTANTS_. The port's Makefile sets those, where a
 // reviewer reads them; a test holds every name proved-port.mk assigns,
 // and every upper-case variable the kit's scripts read, to this list. A
-// check that splits Kani between instances (a foreach of KANI_SHARD)
-// cannot be a call check: this tool cannot tell that the instances
-// cover every shard.
+// check that splits Kani between instances (a foreach of KANI_SHARD),
+// or the proof mutants (MUTANTS_SHARD), cannot be a call check: this
+// tool cannot tell that the instances cover every shard.
 //
 // A step runs make only when it is read with certainty; any other step
 // runs no target here, and a failing rule says why for each step:
@@ -365,14 +365,16 @@ func banned(name string) bool {
 // they choose which kit, counter, ratchet, harness or library a target
 // runs, which the port's Makefile sets, not a check. The Kani split
 // knobs are among them: KANI_SHARD=0 runs no harness and passes, and a
-// KANI_SHARDS above the instances leaves shards unrun. So are the
+// KANI_SHARDS above the instances leaves shards unrun; the proof
+// mutants' MUTANTS_SHARD and MUTANTS_SHARDS likewise, and MUTANTS_BASE
+// and MUTANTS_ARGS choose which lists run. So are the
 // scripts' environment knobs (CI_SKIP_UPDATE, CI_CELL, CONSUMER,
 // LINT_UNSAFE_*), and the rules file and checker `make kit-calls` runs
 // (KIT_CALLS_RULES, KIT_CALLS).
 var kitPrefixes = []string{
 	"VERUS_", "PROVED_PORT_", "KANI_", "UNSAFE_", "NOALIAS_", "CODEGEN_", "PERF_",
 	"SKIP_", "GLIBC_MAX", "KNOWN_", "HEADER_CHECK_", "ABI_ELF_", "DEVIATIONS_",
-	"CONSUMER", "VERIFY", "CI_", "LINT_", "KIT_",
+	"CONSUMER", "VERIFY", "CI_", "LINT_", "KIT_", "MUTANTS_",
 }
 
 // kitName reports whether name is one of the kit's variables, which a
