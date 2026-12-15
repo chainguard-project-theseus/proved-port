@@ -254,7 +254,8 @@
 //! `--summary` ends the output with the figures a proof pull request
 //! quotes ([`summary`]), between Chainguard Checks' summary markers: each
 //! table's header and `shipped` row, the coverage floor lines, the rlimit
-//! headroom line and the three largest shares. It changes no exit status.
+//! headroom line, the three largest shares and the exit status. It
+//! changes no exit status.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -8068,6 +8069,7 @@ fn main() {
     // After the rest of the output, whatever the floor and the headroom
     // gave, and with no bearing on the exit status.
     if summary {
+        sum.failed = failed;
         print!("{}", sum.render(std::env::consts::ARCH));
     }
     if failed {
@@ -8760,14 +8762,13 @@ fn report(
         }
     }
     // Each table's header and the row `--summary` quotes: `shipped`, or
-    // in a ledger table of one crate, which has none, that crate's row.
+    // in a ledger table of one crate, which has none, that crate's row;
+    // empty for a ledger table that counted no crate.
     let mut quote = |header: &str, row: String| {
-        if !row.is_empty() {
-            sum.tables.push(summary::Table {
-                header: header.to_owned(),
-                row,
-            });
-        }
+        sum.tables.push(summary::Table {
+            header: header.to_owned(),
+            row,
+        });
     };
     let Some(l) = &cfg.ledger else {
         let header = "crate\tverified\ttrusted\tdischarged\toutside\tverified%\tchecked%\tlines verified\tlines trusted\tlines discharged\tlines outside\tlines verified%\tlines checked%\tghost";

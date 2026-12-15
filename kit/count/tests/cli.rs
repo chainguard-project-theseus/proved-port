@@ -3622,6 +3622,7 @@ fn the_ratchets_hold_through_the_command_line() {
             stats.to_string_lossy().into_owned(),
             "--base-rev".to_owned(),
             "HEAD".to_owned(),
+            "--summary".to_owned(),
         ];
         if list {
             args.insert(0, "--list".to_owned());
@@ -3635,6 +3636,20 @@ fn the_ratchets_hold_through_the_command_line() {
         assert!(
             got == code && missing.is_empty(),
             "{case}: got = exit {got}, {out:?}, {err:?}; wanted = exit {code}, with {missing:?}"
+        );
+        // `--summary` quotes every coverage floor line, the comparison
+        // with the base's FLOOR included, and the exit status.
+        let block = summary_of(&out);
+        let before = &out[..out.len() - block.len()];
+        for l in before.lines().filter(|l| l.contains(" coverage floor: ")) {
+            assert!(
+                block.contains(&format!("- {l}\n")),
+                "{case}: no {l:?} in {block:?}"
+            );
+        }
+        assert!(
+            block.contains(&format!("- the counter exits {code}: ")),
+            "{case}: {block:?}"
         );
     }
     let _ = fs::remove_dir_all(&dir);
@@ -9126,7 +9141,7 @@ fn the_summary_quotes_the_figures_after_the_rest() {
             .1;
         let code: Vec<&str> = tail
             .strip_prefix("\n```\n")
-            .and_then(|t| t.strip_suffix("```\n::end-sandbox-summary::\n"))
+            .and_then(|t| t.split_once("```\n").map(|(c, _)| c))
             .unwrap_or_else(|| panic!("{name}: no code block after the headroom in {tail:?}"))
             .lines()
             .collect();
@@ -9145,6 +9160,17 @@ fn the_summary_quotes_the_figures_after_the_rest() {
                 "{name}: {l:?} not in the log"
             );
         }
+        assert!(
+            block.ends_with(&format!(
+                "- the counter exits {want}: {}\n::end-sandbox-summary::\n",
+                if want == 0 {
+                    "every check of this run passed"
+                } else {
+                    "a check failed, and its log names the check"
+                }
+            )),
+            "{name}: {block:?}"
+        );
         // Without the flag: the same exit status, and no block.
         let (plain, out, _) = run(floor_pct, a_used, &[]);
         assert_eq!(plain, want, "{name} without --summary");
@@ -9164,6 +9190,34 @@ fn the_summary_quotes_the_figures_after_the_rest() {
     assert!(
         got == 2 && err.contains("--badge prints the badge line and checks nothing"),
         "--badge --summary: got = exit {got}, {err:?}"
+    );
+    // A base with no FLOOR: the line that says so is quoted too.
+    let _ = run("50.0", 18_000_000, &[]);
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["add", "crates", "verus/count.toml"]);
+    git(&dir, &["commit", "-q", "-m", "no floor"]);
+    let (got, out, err) = count(
+        &dir,
+        &[
+            "--floor",
+            floor.as_str(),
+            "--rlimit",
+            st.as_str(),
+            "--base-rev",
+            "HEAD",
+            "--summary",
+        ],
+    );
+    assert_eq!(got, 0, "base with no FLOOR: {out:?}, {err:?}");
+    let block = summary_of(&out);
+    let before = &out[..out.len() - block.len()];
+    let line = before
+        .lines()
+        .find(|l| l.ends_with(" has no verus/FLOOR to compare with"))
+        .unwrap_or_else(|| panic!("no line for the base's FLOOR in {out:?}"));
+    assert!(
+        line.starts_with("ok coverage floor: ") && block.contains(&format!("- {line}\n")),
+        "base with no FLOOR: no {line:?} in {block:?}"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -9244,6 +9298,26 @@ fn the_summary_keeps_each_ledger_table_s_header_and_row() {
                 .unwrap_or_else(|| panic!("{name}: no {want:?} after {at} in {block:?}"));
             at += i + want.len();
         }
+    }
+    // No crate at all: both tables are printed with no row, and the
+    // summary keeps each header and says that it has none.
+    fs::remove_dir_all(dir.join("crates/a")).expect("rm");
+    let (got, out, err) = count(&dir, &["--summary"]);
+    assert_eq!(got, 0, "no crate: {out:?}, {err:?}");
+    let block = summary_of(&out);
+    let t = tables(&out, "\u{0}");
+    assert_eq!(t.len(), 2, "no crate: {t:?} in {out:?}");
+    let mut at = 0;
+    for (header, _) in &t {
+        let sep = "|".to_owned() + &" --- |".repeat(header.split('\t').count());
+        let want = format!(
+            "{}\n{sep}\n\n(no rows: the run counted no crate)\n\n",
+            md_row(header)
+        );
+        let i = block[at..]
+            .find(&want)
+            .unwrap_or_else(|| panic!("no crate: no {want:?} after {at} in {block:?}"));
+        at += i + want.len();
     }
     let _ = fs::remove_dir_all(&dir);
 }

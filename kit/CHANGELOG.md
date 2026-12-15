@@ -26,7 +26,8 @@ where it reports drift.
   table under its own header; one crate's row where a `[ledger]` table
   has no `shipped` row), each coverage floor line, and the rlimit
   headroom line with `max-share` and the three largest shares. A part
-  the run did not check is named. It comes on every run that reaches
+  the run did not check, or a table with no row, is named, and the last
+  line gives the counter's exit status. It comes on every run that reaches
   its end, passed or failed, and changes no exit status; a run that
   stops earlier prints none. `make verus` and `make verus-count` pass it
   while `VERUS_SUMMARY` is non-empty, its default.

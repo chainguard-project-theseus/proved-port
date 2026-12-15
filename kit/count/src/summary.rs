@@ -11,14 +11,19 @@
 //! which has no `shipped` row, gives that crate's row), the coverage
 //! floor's lines, the rlimit headroom line with `max-share`, and the
 //! [`TOP`] largest shares under it. A part the run did not check (no
-//! `--floor`, no `--rlimit`) is named as not checked. A run that stops on
-//! an error before its end prints no block: the error is in the log.
+//! `--floor`, no `--rlimit`) is named as not checked, and a table with no
+//! row (a `[ledger]` run that counted no crate) as having none. The last
+//! line gives the counter's exit status, so that a check the block does
+//! not quote (a badge, a ratchet against the base) cannot fail behind
+//! lines that all read `ok`. A run that stops on an error before its end
+//! prints no block: the error is in the log.
 
 /// How many of the largest rlimit shares the block quotes.
 pub const TOP: usize = 3;
 
 /// One table of the counter's report: its header row and the row the
-/// block quotes, each as the counter printed it (tab-separated).
+/// block quotes, each as the counter printed it (tab-separated); the row
+/// is empty when the table has none.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Table {
     pub header: String,
@@ -28,18 +33,22 @@ pub struct Table {
 /// What the block holds. `floor` is `None` for a run with no `--floor`,
 /// `headroom` `None` for one with no `--rlimit`; the headroom holds its
 /// line and the largest shares' lines, as the counter printed them.
+/// `failed` is whether the counter exits 1.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Summary {
     pub tables: Vec<Table>,
     pub floor: Option<Vec<String>>,
     pub headroom: Option<(String, Vec<String>)>,
+    pub failed: bool,
 }
 
-/// A tab-separated row as a Markdown table row.
+/// A tab-separated row as a Markdown table row. A `|` in a cell (a crate
+/// directory's name may hold one) is escaped, so that it does not start
+/// a column of its own and shift the figures after it.
 fn md_row(cells: &str) -> String {
     let mut out = String::from("|");
     for c in cells.split('\t') {
-        out += &format!(" {c} |");
+        out += &format!(" {} |", c.replace('|', "\\|"));
     }
     out
 }
@@ -54,8 +63,12 @@ impl Summary {
             out += "\n|";
             out += &" --- |".repeat(t.header.split('\t').count());
             out += "\n";
-            out += &md_row(&t.row);
-            out += "\n\n";
+            if t.row.is_empty() {
+                out += "\n(no rows: the run counted no crate)\n\n";
+            } else {
+                out += &md_row(&t.row);
+                out += "\n\n";
+            }
         }
         match &self.floor {
             Some(lines) => {
@@ -79,6 +92,11 @@ impl Summary {
             }
             None => out += "- rlimit headroom: not checked in this run (no --rlimit)\n",
         }
+        out += if self.failed {
+            "- the counter exits 1: a check failed, and its log names the check\n"
+        } else {
+            "- the counter exits 0: every check of this run passed\n"
+        };
         out += "::end-sandbox-summary::\n";
         out
     }
@@ -109,6 +127,7 @@ mod tests {
                     "   50.0%         50 of        100  a::g".into(),
                 ],
             )),
+            failed: false,
         };
         assert_eq!(
             s.render("x86_64"),
@@ -126,6 +145,7 @@ mod tests {
    60.0%         60 of        100  a::f
    50.0%         50 of        100  a::g
 ```
+- the counter exits 0: every check of this run passed
 ::end-sandbox-summary::
 "
         );
@@ -137,6 +157,7 @@ mod tests {
             tables: vec![table("crate\tverified", "shipped\t1")],
             floor: None,
             headroom: None,
+            failed: true,
         };
         let r = s.render("aarch64");
         assert!(r.contains("### Verus figures, aarch64\n"), "{r}");
@@ -148,7 +169,12 @@ mod tests {
             r.contains("- rlimit headroom: not checked in this run (no --rlimit)\n"),
             "{r}"
         );
-        assert!(r.ends_with("::end-sandbox-summary::\n"), "{r}");
+        assert!(
+            r.ends_with(
+                "- the counter exits 1: a check failed, and its log names the check\n::end-sandbox-summary::\n"
+            ),
+            "{r}"
+        );
     }
 
     #[test]
@@ -160,6 +186,7 @@ mod tests {
             ],
             floor: Some(vec![]),
             headroom: Some(("ok rlimit headroom: 0 functions".into(), vec![])),
+            failed: false,
         };
         let r = s.render("x86_64");
         assert!(
@@ -170,5 +197,36 @@ mod tests {
         );
         // No shares: no empty code block.
         assert!(!r.contains("```"), "{r}");
+    }
+
+    #[test]
+    fn a_pipe_in_a_cell_stays_in_its_column() {
+        let s = Summary {
+            tables: vec![table("crate\tverified\toutside", "a|b\t1\t0")],
+            ..Summary::default()
+        };
+        let r = s.render("x86_64");
+        assert!(
+            r.contains("| crate | verified | outside |\n| --- | --- | --- |\n| a\\|b | 1 | 0 |\n"),
+            "{r}"
+        );
+    }
+
+    #[test]
+    fn a_table_with_no_row_keeps_its_header() {
+        let s = Summary {
+            tables: vec![
+                table("crate\tverified", ""),
+                table("crate\tverified+discharged", ""),
+            ],
+            ..Summary::default()
+        };
+        let r = s.render("x86_64");
+        assert!(
+            r.contains(
+                "| crate | verified |\n| --- | --- |\n\n(no rows: the run counted no crate)\n\n| crate | verified+discharged |\n| --- | --- |\n\n(no rows: the run counted no crate)\n\n"
+            ),
+            "{r}"
+        );
     }
 }

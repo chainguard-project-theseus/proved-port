@@ -65,8 +65,13 @@ own header; a `[ledger]` table of one crate has no `shipped` row, and
 gives that crate's row), each coverage floor line, and the rlimit
 headroom line with `max-share` followed by the three largest shares in
 a code block. A part the run did not check is named instead (no
-`--floor`, no `--rlimit`). The block comes on every run that reaches its
-end, whether the floor or the headroom passed or failed, and changes no
+`--floor`, no `--rlimit`), and so is a table with no row (a `[ledger]`
+run that counted no crate). A `|` in a crate's name is escaped, so the
+figures stay under their headers. The last line gives the counter's
+exit status, so a check the block does not quote (the badge, a ratchet
+against the base) cannot fail behind lines that all read `ok`. The
+block comes on every run that reaches its end, whether the floor or
+the headroom passed or failed, and changes no
 exit status. A run that stops earlier (a proof that failed, so `make
 verus` never ran the counter; a file that did not parse; an error that
 exits 2) prints none, and its log says why. `make verus` and `make
