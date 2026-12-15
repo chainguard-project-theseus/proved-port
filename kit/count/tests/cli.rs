@@ -9101,7 +9101,11 @@ fn the_summary_quotes_the_figures_after_the_rest() {
             .expect("a shipped row");
         let sep = "|".to_owned() + &" --- |".repeat(header.split('\t').count());
         assert!(
-            block.contains(&format!("{}\n{sep}\n{}\n\n", md_row(header), md_row(shipped))),
+            block.contains(&format!(
+                "{}\n{sep}\n{}\n\n",
+                md_row(header),
+                md_row(shipped)
+            )),
             "{name}: no table of {header:?} and {shipped:?} in {block:?}"
         );
         // Each coverage floor line the run printed, and the named one.
@@ -9111,7 +9115,10 @@ fn the_summary_quotes_the_figures_after_the_rest() {
                 "{name}: no {l:?} in {block:?}"
             );
         }
-        assert!(block.contains(floor_line), "{name}: no {floor_line:?} in {block:?}");
+        assert!(
+            block.contains(floor_line),
+            "{name}: no {floor_line:?} in {block:?}"
+        );
         // The headroom line, then the three largest shares in a code block.
         let tail = block
             .split_once(headroom)
@@ -9133,7 +9140,10 @@ fn the_summary_quotes_the_figures_after_the_rest() {
             "{name}: {code:?}"
         );
         for l in &code {
-            assert!(before.contains(&format!("{l}\n")), "{name}: {l:?} not in the log");
+            assert!(
+                before.contains(&format!("{l}\n")),
+                "{name}: {l:?} not in the log"
+            );
         }
         // Without the flag: the same exit status, and no block.
         let (plain, out, _) = run(floor_pct, a_used, &[]);
@@ -9166,7 +9176,10 @@ fn the_summary_quotes_the_figures_after_the_rest() {
 fn the_summary_keeps_each_ledger_table_s_header_and_row() {
     // Two crates, `a` and `b`, one verified function each and `b` one
     // outside too.
-    let dir = crate_of("summary-ledger", &[("lib.rs", "verus! {\npub fn f() {}\n}\n")]);
+    let dir = crate_of(
+        "summary-ledger",
+        &[("lib.rs", "verus! {\npub fn f() {}\n}\n")],
+    );
     fs::create_dir_all(dir.join("crates/b/src")).expect("mkdir");
     fs::write(
         dir.join("crates/b/Cargo.toml"),
@@ -9190,7 +9203,10 @@ fn the_summary_keeps_each_ledger_table_s_header_and_row() {
         // last row starting `first` before the next header or the end of
         // the table.
         let mut got: Vec<(String, String)> = Vec::new();
-        for l in out.lines().take_while(|l| !l.starts_with("::sandbox-summary::")) {
+        for l in out
+            .lines()
+            .take_while(|l| !l.starts_with("::sandbox-summary::"))
+        {
             if l.starts_with("crate\t") {
                 got.push((l.to_owned(), String::new()));
             } else if l.starts_with(first)

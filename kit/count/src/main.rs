@@ -8053,7 +8053,7 @@ fn main() {
         failed |= !ok;
     }
     if let Some(s) = stats {
-        failed |= !check_rlimit(
+        let (ok, headroom) = check_rlimit(
             &root,
             &cfg,
             &crates,
@@ -8061,8 +8061,9 @@ fn main() {
             &verus_crates(&c),
             &c,
             base.as_ref(),
-            &mut sum,
         );
+        sum.headroom = Some(headroom);
+        failed |= !ok;
     }
     // After the rest of the output, whatever the floor and the headroom
     // gave, and with no bearing on the exit status.
@@ -8917,7 +8918,8 @@ fn print_combined_row(name: &str, t: &Tally, c: &ledger::Checked) -> String {
 /// ([`rlimit::check_covered`]).
 /// `dirs` are the crates' directories, whose base sources [`base_limits`]
 /// reads; `c` holds the head's limits and every function Verus checks
-/// ([`Counter::verus_fns`]). Whether it passes.
+/// ([`Counter::verus_fns`]). Whether it passes, and the headroom line
+/// with the largest shares' lines, for `--summary`.
 fn check_rlimit(
     root: &Path,
     cfg: &Config,
@@ -8926,8 +8928,7 @@ fn check_rlimit(
     crates: &[String],
     c: &Counter,
     base: Option<&Base>,
-    sum: &mut summary::Summary,
-) -> bool {
+) -> (bool, (String, Vec<String>)) {
     let limits = &c.limits;
     let list = cfg.rlimit.path.as_str();
     let fail = |e: String| -> ! {
@@ -8951,14 +8952,14 @@ fn check_rlimit(
     let shares = rlimit::shares(&stats, crates, limits)
         .unwrap_or_else(|e| fail(e.join("\nFAIL rlimit headroom: ")));
     let (mut ok, report) = rlimit::check(&shares, &head, 15, list);
-    sum.headroom = Some((
+    let headroom = (
         rlimit::headroom_line(ok, shares.len(), head.max_share),
         shares
             .iter()
             .take(summary::TOP)
             .map(rlimit::share_line)
             .collect(),
-    ));
+    );
     ok &= covered;
     print!("{report}");
     if let Some(b) = base {
@@ -8983,7 +8984,7 @@ fn check_rlimit(
         print!("{report}");
         ok &= kept;
     }
-    ok
+    (ok, headroom)
 }
 
 /// The `#[verifier::rlimit]` limits of `rev`'s sources of the crates in

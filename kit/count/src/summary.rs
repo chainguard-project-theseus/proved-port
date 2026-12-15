@@ -99,7 +99,9 @@ mod tests {
     fn a_whole_run_gives_the_table_the_floor_and_the_largest_shares() {
         let s = Summary {
             tables: vec![table("crate\tverified\tverified%", "shipped\t9\t90.0")],
-            floor: Some(vec!["ok coverage floor: functions verified 90.0%, at the floor".into()]),
+            floor: Some(vec![
+                "ok coverage floor: functions verified 90.0%, at the floor".into(),
+            ]),
             headroom: Some((
                 "ok rlimit headroom: 4 functions, max-share 65.0%; the largest shares:".into(),
                 vec![
