@@ -1,0 +1,413 @@
+#!/bin/sh
+# kit/mutants-test.sh: tests of kit/make/mutants.sh (make verus-mutants)
+# on a scratch port in git, with a stub cargo on PATH and a stub kani.sh
+# beside a copy of the runner. The stubs read markers the mutants write
+# into the copy: BROKEN_PROOF fails a verus check (a `verification
+# results` line with an error), BROKEN_TEST a test check, BROKEN_KANI a
+# kani check, NOBUILD every cargo check before it checks anything, HANG
+# makes it hang. Each case spells out the lines it expects:
+#   - a list whose mutants are all killed or equivalent passes: verus,
+#     test, kani, build and make kills, a PASS check that passes first,
+#     a mutant of two edits (one of them spanning lines, with \n, \t and
+#     \\ escapes), FILE#N/M, the control pass of each distinct check, the
+#     flags the make variables give, the summary naming the head, and the
+#     port's files left as they were;
+#   - each failing outcome on its own: a survivor, a timeout, a stale or
+#     doubled FROM, an edit that changes nothing, a verus kill that does
+#     not build, a PASS check that refuses, an equivalent mutant a PASS
+#     check refuses, an unknown check, a MUTANT its theorem lacks, a
+#     missing theorem file, lines of a mutant apart, a later line with a
+#     KILL, malformed lines and FILE#N/M forms, an equivalent mutant with
+#     no PASS, a file that does not exist, an empty list;
+#   - a check that fails on the unmutated copy exits 2;
+#   - --check reports a stale line, runs no cargo, and passes a good list;
+#   - --changed picks the lists whose list, theorem or FILE changed, and
+#     passes with nothing to run;
+#   - MUTANTS_JOBS=2 gives the table one job gives, and the shards split
+#     the mutants between them (shard 0 prints the split);
+#   - usage and settings errors exit 2.
+# No Verus, Kani or cargo runs. Run it from the repository root; it needs
+# git and timeout.
+set -eu
+
+src=$(pwd)/kit/make/mutants.sh
+[ -f "$src" ] || { echo "FAIL: run it from the repository root (no kit/make/mutants.sh)" >&2; exit 1; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+fail() {
+	echo "FAIL: $*" >&2
+	exit 1
+}
+
+# The runner, beside a stub kani.sh, as the package lays them out.
+mkdir -p "$tmp/make" "$tmp/bin"
+cp "$src" "$tmp/make/mutants.sh"
+cat > "$tmp/make/kani.sh" <<'EOF'
+#!/bin/sh
+echo "kani.sh KANI_CRATES=$KANI_CRATES KANI_HARNESS=$KANI_HARNESS KANI_SHARD=${KANI_SHARD-} KANI_JOBS=${KANI_JOBS-}" >> "$STUB_LOG"
+if grep -rq NOBUILD src; then echo "error[E0425]: cannot find value"; exit 1; fi
+if grep -rq BROKEN_KANI src; then
+	echo "Failed Checks: assertion failed: x == 1 File: \"src/a.rs\", line 2"
+	echo "VERIFICATION:- FAILED"
+	exit 1
+fi
+echo "VERIFICATION:- SUCCESSFUL"
+EOF
+cat > "$tmp/bin/cargo" <<'EOF'
+#!/bin/sh
+echo "cargo $* CARGO_TARGET_DIR=${CARGO_TARGET_DIR-}" >> "$STUB_LOG"
+case "$*" in *' -p broken'*) echo "error: broken crate"; exit 1 ;; esac
+if grep -rq HANG src; then sleep 30; fi
+if grep -rq NOBUILD src; then
+	echo "error[E0425]: cannot find value \`z\` in this scope"
+	echo "  --> src/a.rs:2:5"
+	exit 101
+fi
+case $1 in
+verus)
+	if grep -rq BROKEN_PROOF src; then
+		echo "error: postcondition not satisfied"
+		echo "   --> src/a.rs:1:1"
+		echo "verification results:: 4 verified, 1 errors"
+		exit 1
+	fi
+	echo "verification results:: 5 verified, 0 errors"
+	;;
+test)
+	if grep -rq BROKEN_TEST src; then
+		echo "thread 'tests::one' panicked at src/a.rs:9:5:"
+		echo "test result: FAILED. 0 passed; 1 failed"
+		echo "error: test failed, to rerun pass \`-p core --lib\`"
+		exit 101
+	fi
+	echo "test result: ok. 1 passed; 0 failed"
+	;;
+check) ;;
+*) echo "stub cargo: unexpected $*"; exit 3 ;;
+esac
+EOF
+chmod +x "$tmp/bin/cargo"
+export PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log"
+mut=$tmp/make/mutants.sh
+unset MUTANTS_DIR MUTANTS_THEOREMS MUTANTS_JOBS MUTANTS_SHARD MUTANTS_SHARDS MUTANTS_TIMEOUT \
+	MUTANTS_KEEP MUTANTS_CARGO_FLAGS VERUS_CARGO_FLAGS VERUS_FLAGS VERUS_THREADS 2>/dev/null || true
+export MUTANTS_WORK="$tmp"
+
+# The scratch port.
+port=$tmp/port
+mkdir -p "$port/src" "$port/verus/mutants" "$port/verus/theorems"
+cd "$port"
+cat > src/a.rs <<'EOF'
+fn one() -> u32 {
+    1
+}
+fn two() {
+    let x = 2;
+    let y = 2;
+}
+EOF
+printf 'fn three() {\n\tlet s = "a\\\\b";\n}\n' > src/b.rs
+cat > Makefile <<'EOF'
+both:
+	! { grep -q PART_ONE src/a.rs && grep -q PART_TWO src/a.rs; }
+EOF
+theorem() { # ID MUTANT...: a theorem file whose Mutants section names them
+	f=verus/theorems/$1.md
+	shift
+	{
+		printf '# Theorem\n\n## Statement\n\nm0 is not a mutant here.\n\n## Mutants\n\n| mutant | result |\n|---|---|\n'
+		for m in "$@"; do printf '| %s: a change | refused |\n' "$m"; done
+		printf '\n## Checks\n\nlate is not in the section.\n'
+	} > "$f"
+}
+row() { # LIST MUTANT FILE FROM TO KILL [PASS]
+	l=verus/mutants/$1.tsv
+	shift
+	if [ $# -eq 6 ]; then
+		printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$6" >> "$l"
+	else
+		printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" >> "$l"
+	fi
+}
+
+# GOOD: every mutant killed or equivalent.
+printf '# the good list\n\n' > verus/mutants/GOOD.tsv
+theorem GOOD g1 g2 g3 g4 g5 g6 g7 g8 g9
+row GOOD g1 src/a.rs '    1' '    1 // BROKEN_PROOF' 'verus core a'
+row GOOD g2 src/a.rs '    1\n}' '    1 // BROKEN_TEST\n}' 'test core one' 'verus core a'
+row GOOD g3 src/a.rs 'fn one' 'fn one /* BROKEN_KANI */' 'kani core check_one'
+row GOOD g4 src/a.rs 'let y' 'let y = NOBUILD; let w' 'build core'
+row GOOD g5 src/a.rs 'fn one' 'fn one /* PART_ONE */' 'make both'
+row GOOD g5 src/a.rs 'fn two' 'fn two /* PART_TWO */' ''
+row GOOD g6 'src/a.rs#2/2' '2;' '2; // BROKEN_PROOF' 'verus core a'
+row GOOD g7 src/a.rs 'let x' 'let _x' 'equivalent: the name is unused' 'test core; verus core a'
+row GOOD g8 src/b.rs '\tlet s = "a\\\\b";' '\tlet s = "a\\\\b"; // BROKEN_TEST' 'test core'
+row GOOD g9 'src/a.rs#1/2' '2;' '2; // BROKEN_TEST' 'test core one'
+git init -q .
+git config user.email t@example.com
+git config user.name t
+git add -A
+git commit -qm one
+head=$(git rev-parse HEAD)
+tree=$(git rev-parse 'HEAD^{tree}')
+cp -R src "$tmp/src.before"
+
+: > "$STUB_LOG"
+out=$(VERUS_CARGO_FLAGS='--features verus' VERUS_FLAGS='--rlimit 30' VERUS_THREADS=4 MUTANTS_CARGO_FLAGS='--features x' sh "$mut") ||
+	fail "GOOD: got = exit $?, want = 0: $out"
+want="mutants: at $head (tree $tree): 9 mutants of 1 lists
+control: verus core a passes
+control: test core one passes
+control: kani core check_one passes
+control: build core passes
+control: make both passes
+control: test core passes
+KILLED GOOD/g1 by verus core a: error: postcondition not satisfied (src/a.rs:1:1)
+KILLED GOOD/g2 by test core one: thread 'tests::one' panicked at src/a.rs:9:5:
+KILLED GOOD/g3 by kani core check_one: Failed Checks: assertion failed: x == 1 File: \"src/a.rs\", line 2
+KILLED GOOD/g4 by build core: error[E0425]: cannot find value \`z\` in this scope (src/a.rs:2:5)
+KILLED GOOD/g5 by make both: (no error line)
+KILLED GOOD/g6 by verus core a: error: postcondition not satisfied (src/a.rs:1:1)
+EQUIVALENT GOOD/g7: the name is unused
+KILLED GOOD/g8 by test core: thread 'tests::one' panicked at src/a.rs:9:5:
+KILLED GOOD/g9 by test core one: thread 'tests::one' panicked at src/a.rs:9:5:
+mutants: the table (theorem, mutant, outcome):
+GOOD g1 KILLED
+GOOD g2 KILLED
+GOOD g3 KILLED
+GOOD g4 KILLED
+GOOD g5 KILLED
+GOOD g6 KILLED
+GOOD g7 EQUIVALENT
+GOOD g8 KILLED
+GOOD g9 KILLED
+mutants: at $head (tree $tree): 8 killed, 1 equivalent, 0 survived, 0 timeouts, 0 bad, in 1 lists"
+[ "$out" = "$want" ] || fail "GOOD: got =
+$out
+want =
+$want"
+diff -r "$tmp/src.before" src > /dev/null || fail "GOOD: the port's src changed"
+[ -z "$(git status --porcelain)" ] || fail "GOOD: the port's tree changed: $(git status --porcelain)"
+grep -q -- '^cargo verus focus --locked -p core --features verus -- --verify-only-module a --num-threads 4 --rlimit 30 CARGO_TARGET_DIR=.*/copy1/target$' "$STUB_LOG" ||
+	fail "GOOD: no verus call with the make variables' flags in $(cat "$STUB_LOG")"
+grep -q -- '^cargo test --locked -p core --features x -- one CARGO_TARGET_DIR=' "$STUB_LOG" ||
+	fail "GOOD: no test call with MUTANTS_CARGO_FLAGS and the filter in $(cat "$STUB_LOG")"
+grep -q -- '^cargo check --locked -p core --all-targets --features x CARGO_TARGET_DIR=' "$STUB_LOG" ||
+	fail "GOOD: no build call in $(cat "$STUB_LOG")"
+grep -q '^kani.sh KANI_CRATES=core KANI_HARNESS=check_one KANI_SHARD= KANI_JOBS=$' "$STUB_LOG" ||
+	fail "GOOD: no kani.sh call with its crate and harness in $(cat "$STUB_LOG")"
+for d in "$tmp"/mutants.*; do [ ! -e "$d" ] || fail "GOOD: the copies were left in $d"; done
+
+# one NAME WANT-EXIT WANT-LINE...: runs the runner on list NAME alone and
+# checks its exit and that each WANT-LINE is a line of its output.
+one() {
+	name=$1 code=$2
+	shift 2
+	set +e
+	got=$(sh "$mut" "verus/mutants/$name.tsv" 2>&1)
+	rc=$?
+	set -e
+	[ "$rc" -eq "$code" ] || fail "$name: got = exit $rc, want = $code: $got"
+	for w in "$@"; do
+		printf '%s\n' "$got" | grep -qxF -- "$w" || fail "$name: no line
+$w
+in
+$got"
+	done
+}
+commit() { git add -A && git commit -qm "$1"; }
+
+theorem SURV s1
+row SURV s1 src/a.rs '    1' '    1 // harmless' 'verus core a'
+theorem HANG h1
+row HANG h1 src/a.rs '    1' '    1 // HANG' 'test core'
+theorem STALE st1 st2 st3
+row STALE st1 src/a.rs 'not there' 'x' 'test core'
+row STALE st2 src/a.rs '2;' 'x' 'test core'
+row STALE st3 'src/a.rs#1/3' '2;' 'x' 'test core'
+theorem SAME n1
+row SAME n1 src/a.rs 'fn one' 'fn one' 'test core'
+theorem NOBUILD nb1
+row NOBUILD nb1 src/a.rs '    1' '    NOBUILD' 'verus core a'
+theorem PASSREF p1
+row PASSREF p1 src/a.rs '    1' '    1 // BROKEN_PROOF' 'test core' 'verus core a'
+theorem EQKILL e1
+row EQKILL e1 src/a.rs '    1' '    1 // BROKEN_TEST' 'equivalent: nothing reads it' 'test core'
+theorem UNKNOWN u1 u2 u3
+row UNKNOWN u1 src/a.rs '    1' '    2' 'prove core'
+row UNKNOWN u2 src/a.rs '    1' '    2' 'verus core'
+row UNKNOWN u3 src/a.rs '    1' '    2' 'test core' 'verus core a; miri core'
+theorem NOTINTHM m1
+row NOTINTHM m1 src/a.rs '    1' '    1 // BROKEN_TEST' 'test core'
+row NOTINTHM late src/a.rs '    1' '    1 // BROKEN_TEST' 'test core'
+row NOTHM x1 src/a.rs '    1' '    1 // BROKEN_TEST' 'test core'
+theorem APART a1 a2
+row APART a1 src/a.rs 'fn one' 'fn one /* BROKEN_TEST */' 'test core'
+row APART a2 src/a.rs 'fn two' 'fn two /* BROKEN_TEST */' 'test core'
+row APART a1 src/a.rs 'let x' 'let _x' ''
+theorem LATER l1
+row LATER l1 src/a.rs 'fn one' 'fn one /* BROKEN_TEST */' 'test core'
+row LATER l1 src/a.rs 'fn two' 'fn two /* x */' 'test core'
+theorem FORM f1 f2 f3 f4 f5 f6 f7 f8 f9
+printf 'f1\tsrc/a.rs\tfn one\n' >> verus/mutants/FORM.tsv
+row FORM f2 'src/a.rs#3/2' '2;' 'x' 'test core'
+row FORM f3 'src/a.rs#1/1' 'fn one' 'x' 'test core'
+row FORM f4 'src/a.rs#01/2' '2;' 'x' 'test core'
+row FORM f5 'src/a.rs#1/2' '2;' 'x' 'equivalent: no' 'test core'
+row FORM f6 '../a.rs' 'fn one' 'x' 'test core'
+row FORM f7 src/a.rs '' 'x' 'test core'
+row FORM f8 src/a.rs 'fn one' 'x' 'equivalent: unused'
+row FORM 'f 9' src/a.rs 'fn one' 'x' 'test core'
+theorem NOFILE nf1
+row NOFILE nf1 src/none.rs 'fn one' 'x' 'test core'
+theorem EMPTY
+printf '# nothing\n' > verus/mutants/EMPTY.tsv
+commit two
+head=$(git rev-parse HEAD)
+tree=$(git rev-parse 'HEAD^{tree}')
+
+one SURV 1 'SURVIVED SURV/s1 by verus core a: it passed' 'SURV s1 SURVIVED' \
+	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 1 survived, 0 timeouts, 0 bad, in 1 lists"
+export MUTANTS_TIMEOUT=1
+one HANG 1 'TIMEOUT HANG/h1 by test core: no answer in 1 s' 'HANG h1 TIMEOUT'
+unset MUTANTS_TIMEOUT
+one STALE 1 'BAD verus/mutants/STALE.tsv:1 STALE/st1: (verus/mutants/STALE.tsv:1) FROM occurs 0 times in src/a.rs, want once: not there' \
+	'BAD verus/mutants/STALE.tsv:2 STALE/st2: (verus/mutants/STALE.tsv:2) FROM occurs 2 times in src/a.rs, want once: 2;' \
+	'BAD verus/mutants/STALE.tsv:3 STALE/st3: (verus/mutants/STALE.tsv:3) FROM occurs 2 times in src/a.rs, want 3: 2;' \
+	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 0 survived, 0 timeouts, 3 bad, in 1 lists"
+one SAME 1 'BAD verus/mutants/SAME.tsv:1 SAME/n1: (verus/mutants/SAME.tsv:1) the edit changes nothing in src/a.rs: fn one -> fn one'
+# shellcheck disable=SC2016  # backquotes of the expected text
+one NOBUILD 1 'BAD verus/mutants/NOBUILD.tsv:1 NOBUILD/nb1: verus core a fails before it checks anything (the mutant does not build? the kind build counts that): error[E0425]: cannot find value `z` in this scope (src/a.rs:2:5)'
+one PASSREF 1 'BAD verus/mutants/PASSREF.tsv:1 PASSREF/p1: refused by verus core a, which the line says it passes: error: postcondition not satisfied (src/a.rs:1:1)'
+one EQKILL 1 "BAD verus/mutants/EQKILL.tsv:1 EQKILL/e1: refused by test core, which the line says it passes: thread 'tests::one' panicked at src/a.rs:9:5:"
+one UNKNOWN 1 'BAD verus/mutants/UNKNOWN.tsv:1 UNKNOWN/u1: unknown KILL: prove core' \
+	'BAD verus/mutants/UNKNOWN.tsv:2 UNKNOWN/u2: unknown KILL: verus core' \
+	'BAD verus/mutants/UNKNOWN.tsv:3 UNKNOWN/u3: unknown PASS check: miri core'
+one NOTINTHM 1 'KILLED NOTINTHM/m1 by test core: thread '"'"'tests::one'"'"' panicked at src/a.rs:9:5:' \
+	'BAD verus/mutants/NOTINTHM.tsv:2 NOTINTHM/late: late is not in verus/theorems/NOTINTHM.md'"'"'s "Mutants" section'
+one NOTHM 1 'BAD verus/mutants/NOTHM.tsv:1 NOTHM: no theorem file verus/theorems/NOTHM.md for the list'
+export MUTANTS_THEOREMS=
+one NOTHM 0 "KILLED NOTHM/x1 by test core: thread 'tests::one' panicked at src/a.rs:9:5:"
+unset MUTANTS_THEOREMS
+one APART 1 'BAD verus/mutants/APART.tsv:3 APART/a1: the lines of a mutant come together: a1 began before'
+one LATER 1 'BAD verus/mutants/LATER.tsv:2 LATER/l1: a later line of mutant l1 leaves KILL and PASS empty'
+# shellcheck disable=SC2016  # backquotes of the expected text
+one FORM 1 'BAD verus/mutants/FORM.tsv:1 FORM/f1: want MUTANT<TAB>FILE<TAB>FROM<TAB>TO<TAB>KILL[<TAB>PASS], got 3 fields' \
+	'BAD verus/mutants/FORM.tsv:2 FORM/f2: want FILE#N/M, the Nth of M occurrences (1 <= N <= M, M >= 2; a FROM that occurs once takes FILE alone): src/a.rs#3/2' \
+	'BAD verus/mutants/FORM.tsv:3 FORM/f3: want FILE#N/M, the Nth of M occurrences (1 <= N <= M, M >= 2; a FROM that occurs once takes FILE alone): src/a.rs#1/1' \
+	'BAD verus/mutants/FORM.tsv:4 FORM/f4: want FILE#N/M, the Nth of M occurrences (1 <= N <= M, M >= 2; a FROM that occurs once takes FILE alone): src/a.rs#01/2' \
+	'BAD verus/mutants/FORM.tsv:5 FORM/f5: a mutant marked equivalent names one place: widen FROM until it occurs once and write FILE alone: src/a.rs#1/2' \
+	'BAD verus/mutants/FORM.tsv:6 FORM/f6: FILE is a path from the root, with no . or .. part: ../a.rs' \
+	'BAD verus/mutants/FORM.tsv:7 FORM/f7: FROM is empty' \
+	'BAD verus/mutants/FORM.tsv:8 FORM/f8: a mutant marked `equivalent: REASON` gives the reason and names in PASS what it passes' \
+	'BAD verus/mutants/FORM.tsv:9 FORM/f 9: MUTANT is letters, digits, _, . and -: f 9' \
+	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 0 survived, 0 timeouts, 9 bad, in 1 lists"
+one NOFILE 1 'BAD verus/mutants/NOFILE.tsv:1 NOFILE/nf1: no file src/none.rs'
+one EMPTY 1 'BAD verus/mutants/EMPTY.tsv:1 EMPTY: no mutant in the list'
+
+# A check that fails on the unmutated copy stops the run.
+theorem CONTROL c1
+row CONTROL c1 src/a.rs '    1' '    1 // BROKEN_TEST' 'test broken'
+commit control
+one CONTROL 2 'mutants: test broken fails on the unmutated copy: error: broken crate'
+
+# --check: no cargo, the stale lines named, a good list passes.
+: > "$STUB_LOG"
+set +e
+got=$(sh "$mut" --check verus/mutants/GOOD.tsv verus/mutants/STALE.tsv verus/mutants/SAME.tsv 2>&1)
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "--check with stale lines: got = exit $rc, want = 1: $got"
+want='BAD verus/mutants/STALE.tsv:1 STALE/st1: (verus/mutants/STALE.tsv:1) FROM occurs 0 times in src/a.rs, want once: not there
+BAD verus/mutants/STALE.tsv:2 STALE/st2: (verus/mutants/STALE.tsv:2) FROM occurs 2 times in src/a.rs, want once: 2;
+BAD verus/mutants/STALE.tsv:3 STALE/st3: (verus/mutants/STALE.tsv:3) FROM occurs 2 times in src/a.rs, want 3: 2;
+BAD verus/mutants/SAME.tsv:1 SAME/n1: (verus/mutants/SAME.tsv:1) the edit changes nothing in src/a.rs: fn one -> fn one
+mutants --check: 13 mutants in 3 lists, 4 bad'
+[ "$got" = "$want" ] || fail "--check: got =
+$got
+want =
+$want"
+[ ! -s "$STUB_LOG" ] || fail "--check ran cargo or kani.sh: $(cat "$STUB_LOG")"
+got=$(sh "$mut" --check verus/mutants/GOOD.tsv) || fail "--check GOOD: got = exit $?, want = 0: $got"
+[ "$got" = 'mutants --check: 9 mutants in 1 lists, 0 bad' ] || fail "--check GOOD: got = $got"
+diff -r "$tmp/src.before" src > /dev/null || fail "--check: the port's src changed"
+
+# --changed: only the lists whose list, theorem or FILE changed.
+mkdir -p "$tmp/c" && cd "$tmp/c"
+mkdir -p src verus/mutants verus/theorems
+cp "$port/src/a.rs" "$port/src/b.rs" "$port/Makefile" src/ 2>/dev/null || true
+mv src/Makefile .
+theorem A a1
+row A a1 src/a.rs '    1' '    1 // BROKEN_TEST' 'test core'
+theorem B b1
+row B b1 src/b.rs 'fn three' 'fn three /* BROKEN_TEST */' 'test core'
+theorem C c1
+row C c1 src/a.rs 'fn two' 'fn two /* BROKEN_TEST */' 'test core'
+git init -q .
+git config user.email t@example.com
+git config user.name t
+commit base
+b0=$(git rev-parse HEAD)
+got=$(sh "$mut" --changed "$b0") || fail "--changed with nothing changed: got = exit $?"
+[ "$got" = "mutants: at $b0: no list in verus/mutants changed since $b0, nor its theorem or its files: nothing to run" ] ||
+	fail "--changed with nothing changed: got = $got"
+printf '\n' >> src/b.rs
+printf 'more\n' >> verus/theorems/C.md
+commit change
+got=$(sh "$mut" --changed "$b0") || fail "--changed: got = exit $?: $got"
+printf '%s\n' "$got" | grep -q '^mutants: .*2 killed, 0 equivalent, 0 survived, 0 timeouts, 0 bad, in 2 lists$' || fail "--changed: got = $got"
+printf '%s\n' "$got" | grep -qx 'B b1 KILLED' || fail "--changed: B (a FILE changed) did not run: $got"
+printf '%s\n' "$got" | grep -qx 'C c1 KILLED' || fail "--changed: C (its theorem changed) did not run: $got"
+printf '%s\n' "$got" | grep -q '^A ' && fail "--changed: A ran, though nothing of it changed: $got"
+cd "$port"
+
+# Jobs and shards.
+table() { printf '%s\n' "$1" | sed -n '/^mutants: the table/,/^mutants: at/p'; }
+j1=$(sh "$mut" verus/mutants/GOOD.tsv) || fail "one job: exit $?"
+j2=$(MUTANTS_JOBS=2 sh "$mut" verus/mutants/GOOD.tsv) || fail "two jobs: exit $?: $j2"
+[ "$(table "$j1")" = "$(table "$j2")" ] || fail "two jobs: got = $(table "$j2"), want = $(table "$j1")"
+got=$(MUTANTS_SHARDS=2 MUTANTS_SHARD=0 sh "$mut" verus/mutants/GOOD.tsv)
+want='shard 1: GOOD/g1
+shard 2: GOOD/g2
+shard 1: GOOD/g3
+shard 2: GOOD/g4
+shard 1: GOOD/g5
+shard 2: GOOD/g6
+shard 1: GOOD/g7
+shard 2: GOOD/g8
+shard 1: GOOD/g9'
+[ "$got" = "$want" ] || fail "shard 0: got = $got"
+s1=$(MUTANTS_SHARDS=2 MUTANTS_SHARD=1 sh "$mut" verus/mutants/GOOD.tsv) || fail "shard 1: exit $?"
+s2=$(MUTANTS_SHARDS=2 MUTANTS_SHARD=2 sh "$mut" verus/mutants/GOOD.tsv) || fail "shard 2: exit $?"
+printf '%s\n' "$s1" | grep -q ': 4 killed, 1 equivalent, 0 survived, 0 timeouts, 0 bad, in 1 lists$' || fail "shard 1: got = $s1"
+printf '%s\n' "$s2" | grep -q ': 4 killed, 0 equivalent, 0 survived, 0 timeouts, 0 bad, in 1 lists$' || fail "shard 2: got = $s2"
+
+# Usage and settings.
+usage() { # WHAT CMD...: exits 2
+	what=$1
+	shift
+	set +e
+	"$@" > /dev/null 2>&1
+	rc=$?
+	set -e
+	[ "$rc" -eq 2 ] || fail "$what: got = exit $rc, want = 2"
+}
+usage "an unknown flag" sh "$mut" --frob
+usage "--changed with no revision" sh "$mut" --changed
+usage "--changed and a list" sh "$mut" --changed HEAD verus/mutants/GOOD.tsv
+usage "a missing list" sh "$mut" verus/mutants/NONE.tsv
+usage "an unknown revision" sh "$mut" --changed no-such-rev
+usage "MUTANTS_JOBS=0" env MUTANTS_JOBS=0 sh "$mut" verus/mutants/GOOD.tsv
+usage "MUTANTS_SHARD past MUTANTS_SHARDS" env MUTANTS_SHARDS=2 MUTANTS_SHARD=3 sh "$mut" verus/mutants/GOOD.tsv
+usage "MUTANTS_SHARD alone" env MUTANTS_SHARD=1 sh "$mut" verus/mutants/GOOD.tsv
+usage "MUTANTS_TIMEOUT not a number" env MUTANTS_TIMEOUT=1m sh "$mut" verus/mutants/GOOD.tsv
+(cd src && usage "outside the port's root" sh "$mut" ../verus/mutants/GOOD.tsv)
+
+# No list at all passes, saying so.
+mkdir -p "$tmp/none" && cd "$tmp/none" && git init -q . && git config user.email t@example.com && git config user.name t
+git commit -q --allow-empty -m empty
+got=$(sh "$mut") || fail "no list: got = exit $?"
+[ "$got" = "mutants: at $(git rev-parse HEAD): no list in verus/mutants: nothing to run" ] || fail "no list: got = $got"
+
+echo PASS
