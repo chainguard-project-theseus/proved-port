@@ -230,8 +230,9 @@ shows() {
 make -s -C "$installed" verus-count VERUS_BASE=none VERUS_RLIMIT= VERUS_COUNT_FLAGS=--list > "$tmp/installed.out" 2> "$tmp/installed.err" \
   || { cat "$tmp/installed.err" >&2; fail "make verus-count"; }
 grep -q '^shipped' "$tmp/installed.out" || { cat "$tmp/installed.out" >&2; fail "make verus-count printed no shipped row"; }
+grep -q '^::sandbox-summary::$' "$tmp/installed.out" || { cat "$tmp/installed.out" >&2; fail "make verus-count printed no summary (VERUS_SUMMARY is on by default)"; }
 [ ! -s "$tmp/installed.err" ] || { cat "$tmp/installed.err" >&2; fail "make verus-count: got = output on stderr (a build?), want = none"; }
-(cd "$installed" && "$root/usr/bin/verus-count" --floor verus/FLOOR --no-base --list .) > "$tmp/direct.out" \
+(cd "$installed" && "$root/usr/bin/verus-count" --floor verus/FLOOR --summary --no-base --list .) > "$tmp/direct.out" \
   || fail "the installed verus-count run by hand"
 expect "make verus-count prints what the installed counter run by hand prints" \
   "$(cat "$tmp/installed.out")" "$(cat "$tmp/direct.out")"
@@ -244,16 +245,16 @@ expect "make -n verus: verus-count from PATH, no build" \
 mkdir -p target/
 cargo clean --locked -p a --target-dir target/verus-partial
 cargo verus focus --locked -p a -j 1 -- --time-expanded --output-json > target/verus-stats.json
-verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --base-rev abc123 ."
+verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --summary --base-rev abc123 ."
 mkdir -p "$installed/verus/count"
 echo '[package]' > "$installed/verus/count/Cargo.toml"
 expect "make -n verus-count, with a verus/count/Cargo.toml in the port" \
   "$(shows "$installed" verus-count VERUS_BASE=none)" \
-  "verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --no-base ."
+  "verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --summary --no-base ."
 rm -r "$installed/verus/count"
 expect "make -n verus-count, VERUS_COUNT given" \
   "$(shows "$installed" verus-count VERUS_BASE=none VERUS_COUNT="$tmp/opt/verus-count")" \
-  "$tmp/opt/verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --no-base ."
+  "$tmp/opt/verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --summary --no-base ."
 expect "make verus-count-test runs no cargo test" \
   "$(make -s -C "$installed" verus-count-test)" \
   "verus-count-test: verus-count is not built here; its package tests it"

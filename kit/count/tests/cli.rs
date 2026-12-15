@@ -129,6 +129,7 @@ fn version_and_help_exit_zero() {
             "--base-rev",
             "--no-base",
             "--rlimit",
+            "--summary",
             "--badge",
             "--version",
             "--help",
@@ -8980,6 +8981,253 @@ fn skip_packages_turned_on_is_a_narrowing() {
             got == code && (out.contains(&want) || err.contains(&want)),
             "{text:?} against {base}: got = exit {got}, {out:?}, {err:?}; wanted = exit {code}, {want:?}"
         );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A row of the counter's report as `--summary` writes it in Markdown.
+fn md_row(row: &str) -> String {
+    format!("| {} |", row.split('\t').collect::<Vec<_>>().join(" | "))
+}
+
+/// The `--summary` block of `out`: from its `::sandbox-summary::` line to
+/// its `::end-sandbox-summary::` line, which ends the output.
+fn summary_of(out: &str) -> &str {
+    let start = out
+        .find("::sandbox-summary::\n")
+        .unwrap_or_else(|| panic!("no summary in {out:?}"));
+    assert!(
+        out.ends_with("::end-sandbox-summary::\n"),
+        "the summary does not end the output: {out:?}"
+    );
+    &out[start..]
+}
+
+/// `--summary` ends the output with the figures a proof pull request
+/// quotes, between Chainguard Checks' summary markers: the table's header
+/// and `shipped` row as the run printed them, each coverage floor line,
+/// the rlimit headroom line and the three largest shares, under a heading
+/// naming the architecture. A failed floor or headroom keeps the block
+/// and the exit status 1; a run without the flag prints no block, and a
+/// part the run did not check is named.
+#[test]
+fn the_summary_quotes_the_figures_after_the_rest() {
+    let lib = "use vstd::prelude::*;\nverus! {\npub fn a() {}\npub fn b() {}\npub fn c() {}\npub fn d() {}\n}\npub fn o() {}\n";
+    let dir = crate_of("summary", &[("lib.rs", lib)]);
+    fs::write(
+        dir.join("verus/count.toml"),
+        format!("{PLAIN}[floor]\npath = \"verus/FLOOR\"\n[rlimit]\npath = \"verus/RLIMIT\"\n"),
+    )
+    .expect("write");
+    fs::write(dir.join("verus/RLIMIT"), "max-share 65\n").expect("write");
+    let floor = dir.join("verus/FLOOR").to_string_lossy().into_owned();
+    let stats = dir.join("stats.json");
+    let st = stats.to_string_lossy().into_owned();
+    // 30,000,000 is the whole of the default rlimit 10.
+    let run = |floor_pct: &str, a_used: u64, flags: &[&str]| {
+        fs::write(
+            dir.join("verus/FLOOR"),
+            format!(
+                "functions {floor_pct}\nlines {floor_pct}\nchecked-functions {floor_pct}\nchecked-lines {floor_pct}\n"
+            ),
+        )
+        .expect("write");
+        fs::write(
+            &stats,
+            stats_naming(&[
+                ("a::a", a_used),
+                ("a::b", 15_000_000),
+                ("a::c", 3_000_000),
+                ("a::d", 1_500_000),
+            ]),
+        )
+        .expect("write");
+        let mut args = vec![
+            "--floor",
+            floor.as_str(),
+            "--no-base",
+            "--rlimit",
+            st.as_str(),
+        ];
+        args.extend_from_slice(flags);
+        count(&dir, &args)
+    };
+    let heading = format!("### Verus figures, {}\n", std::env::consts::ARCH);
+    for (name, floor_pct, a_used, want, floor_line, headroom, first) in [
+        (
+            "whole",
+            "50.0",
+            18_000_000,
+            0,
+            "- ok coverage floor: functions verified 80.0%, above the floor's 50.0%",
+            "- ok rlimit headroom: 4 functions, max-share 65.0%; the largest shares:\n",
+            "   60.0%",
+        ),
+        (
+            "failed floor",
+            "90.0",
+            18_000_000,
+            1,
+            "- FAIL coverage floor: functions verified 80.0%, below the floor's 90.0%",
+            "- ok rlimit headroom: 4 functions, max-share 65.0%; the largest shares:\n",
+            "   60.0%",
+        ),
+        (
+            "failed headroom",
+            "50.0",
+            24_000_000,
+            1,
+            "- ok coverage floor: functions verified 80.0%, above the floor's 50.0%",
+            "- FAIL rlimit headroom: 4 functions, max-share 65.0%; the largest shares:\n",
+            "   80.0%",
+        ),
+    ] {
+        let (got, out, err) = run(floor_pct, a_used, &["--summary"]);
+        assert_eq!(got, want, "{name}: got = exit {got}, {out:?}, {err:?}");
+        let block = summary_of(&out);
+        let before = &out[..out.len() - block.len()];
+        assert!(
+            block.starts_with(&format!("::sandbox-summary::\n{heading}\n")),
+            "{name}: {block:?}"
+        );
+        // The table: the header and `shipped` row the run printed.
+        let header = before
+            .lines()
+            .find(|l| l.starts_with("crate\tverified\t"))
+            .expect("a header row");
+        let shipped = before
+            .lines()
+            .find(|l| l.starts_with("shipped\t"))
+            .expect("a shipped row");
+        let sep = "|".to_owned() + &" --- |".repeat(header.split('\t').count());
+        assert!(
+            block.contains(&format!("{}\n{sep}\n{}\n\n", md_row(header), md_row(shipped))),
+            "{name}: no table of {header:?} and {shipped:?} in {block:?}"
+        );
+        // Each coverage floor line the run printed, and the named one.
+        for l in before.lines().filter(|l| l.contains(" coverage floor: ")) {
+            assert!(
+                block.contains(&format!("- {l}\n")),
+                "{name}: no {l:?} in {block:?}"
+            );
+        }
+        assert!(block.contains(floor_line), "{name}: no {floor_line:?} in {block:?}");
+        // The headroom line, then the three largest shares in a code block.
+        let tail = block
+            .split_once(headroom)
+            .unwrap_or_else(|| panic!("{name}: no {headroom:?} in {block:?}"))
+            .1;
+        let code: Vec<&str> = tail
+            .strip_prefix("\n```\n")
+            .and_then(|t| t.strip_suffix("```\n::end-sandbox-summary::\n"))
+            .unwrap_or_else(|| panic!("{name}: no code block after the headroom in {tail:?}"))
+            .lines()
+            .collect();
+        assert_eq!(code.len(), 3, "{name}: {code:?}");
+        assert!(
+            code[0].starts_with(first) && code[0].ends_with("  a::a"),
+            "{name}: {code:?}"
+        );
+        assert!(
+            code[1].ends_with("  a::b") && code[2].ends_with("  a::c"),
+            "{name}: {code:?}"
+        );
+        for l in &code {
+            assert!(before.contains(&format!("{l}\n")), "{name}: {l:?} not in the log");
+        }
+        // Without the flag: the same exit status, and no block.
+        let (plain, out, _) = run(floor_pct, a_used, &[]);
+        assert_eq!(plain, want, "{name} without --summary");
+        assert!(!out.contains("sandbox-summary"), "{name}: {out:?}");
+    }
+    // Neither --floor nor --rlimit: each is named as not checked.
+    let (got, out, err) = count(&dir, &["--summary"]);
+    assert_eq!(got, 0, "{out:?}, {err:?}");
+    let block = summary_of(&out);
+    assert!(
+        block.contains("- coverage floor: not checked in this run (no --floor)\n")
+            && block.contains("- rlimit headroom: not checked in this run (no --rlimit)\n"),
+        "{block:?}"
+    );
+    // --badge checks nothing, so it prints no summary either.
+    let (got, _, err) = count(&dir, &["--badge", "--summary"]);
+    assert!(
+        got == 2 && err.contains("--badge prints the badge line and checks nothing"),
+        "--badge --summary: got = exit {got}, {err:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// With `[ledger]` the counter prints two tables, and `--summary` quotes
+/// each with its own header: for two crates, each table's `shipped` row
+/// under that table's header; for one crate, which has no `shipped` row,
+/// the crate's row.
+#[test]
+fn the_summary_keeps_each_ledger_table_s_header_and_row() {
+    // Two crates, `a` and `b`, one verified function each and `b` one
+    // outside too.
+    let dir = crate_of("summary-ledger", &[("lib.rs", "verus! {\npub fn f() {}\n}\n")]);
+    fs::create_dir_all(dir.join("crates/b/src")).expect("mkdir");
+    fs::write(
+        dir.join("crates/b/Cargo.toml"),
+        "[package]\nname = \"b\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[package.metadata.verus]\nverify = true\n",
+    )
+    .expect("write");
+    fs::write(
+        dir.join("crates/b/src/lib.rs"),
+        "verus! {\npub fn g() {}\n}\npub fn o() {}\n",
+    )
+    .expect("write");
+    fs::create_dir_all(dir.join("verus/ledger")).expect("mkdir");
+    fs::write(dir.join("verus/ledger/lib.rs.md"), "").expect("write");
+    fs::write(
+        dir.join("verus/count.toml"),
+        format!("{PLAIN}[ledger]\ndir = \"verus/ledger\"\n"),
+    )
+    .expect("write");
+    let tables = |out: &str, first: &str| -> Vec<(String, String)> {
+        // Each header row and the row the summary quotes under it: the
+        // last row starting `first` before the next header or the end of
+        // the table.
+        let mut got: Vec<(String, String)> = Vec::new();
+        for l in out.lines().take_while(|l| !l.starts_with("::sandbox-summary::")) {
+            if l.starts_with("crate\t") {
+                got.push((l.to_owned(), String::new()));
+            } else if l.starts_with(first)
+                && let Some(last) = got.last_mut()
+            {
+                last.1 = l.to_owned();
+            }
+        }
+        got
+    };
+    for (name, first, want_tables) in [("two crates", "shipped\t", 2), ("one crate", "a\t", 2)] {
+        if name == "one crate" {
+            fs::remove_dir_all(dir.join("crates/b")).expect("rm");
+        }
+        let (got, out, err) = count(&dir, &["--summary"]);
+        assert_eq!(got, 0, "{name}: {out:?}, {err:?}");
+        let block = summary_of(&out);
+        let t = tables(&out, first);
+        assert_eq!(t.len(), want_tables, "{name}: {t:?} in {out:?}");
+        assert!(
+            t[0].0.starts_with("crate\tverified\ttrusted\toutside\t")
+                && t[1].0.starts_with("crate\tverified+discharged\t"),
+            "{name}: {t:?}"
+        );
+        // The two tables' quoted rows differ, so a header over the other
+        // table's row would show.
+        assert_ne!(t[0].1, t[1].1, "{name}: {t:?}");
+        let mut at = 0;
+        for (header, row) in &t {
+            assert!(!row.is_empty(), "{name}: no row under {header:?}");
+            let sep = "|".to_owned() + &" --- |".repeat(header.split('\t').count());
+            let want = format!("{}\n{sep}\n{}\n\n", md_row(header), md_row(row));
+            let i = block[at..]
+                .find(&want)
+                .unwrap_or_else(|| panic!("{name}: no {want:?} after {at} in {block:?}"));
+            at += i + want.len();
+        }
     }
     let _ = fs::remove_dir_all(&dir);
 }
