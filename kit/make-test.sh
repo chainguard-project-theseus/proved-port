@@ -26,6 +26,8 @@
 #     no verus/make/templates a port still has, takes only the `- The
 #     kit` item as the review prompt's kit rule, and gives the same
 #     result with --installed as with its defaults;
+#   - verus-mutants and verus-mutants-check pass the port's settings to
+#     mutants.sh (kit/mutants-test.sh tests the script);
 #   - lint-unsafe passes the port's settings to lint-unsafe.sh, whose
 #     self-test passes with these tools (kit/lint-unsafe-test.sh runs
 #     the rest of it with cargo);
@@ -416,6 +418,21 @@ expect "make -n kani-regular, challoc's kani-ignoring" "$(shows kani-regular)" \
 expect "make -n kani-regular keeps the port's CBMC arguments and KANI_ARGS" \
   "$(shows kani-regular KANI_CBMC_ARGS='--unwind 4' KANI_ARGS='--features quantum8' KANI_JOBS=4)" \
   "KANI_JOBS= KANI_FORMAT=regular KANI_CBMC_ARGS='--unwind 4 --verbosity 9' KANI_FAIL_PATTERN='warning: ignoring' sh $home/make/kani.sh --features quantum8"
+
+# verus-mutants passes make verus's cargo and Verus settings and the
+# KANI_MANIFEST to mutants.sh; MUTANTS_BASE becomes --changed, and
+# MUTANTS_ARGS follow. verus-mutants-check runs no cargo and takes none.
+expect "make -n verus-mutants" "$(shows verus-mutants)" \
+  "VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' sh $home/make/mutants.sh"
+expect "make -n verus-mutants, a base, a list, the Verus settings" \
+  "$(shows verus-mutants MUTANTS_BASE=origin/main MUTANTS_ARGS=verus/mutants/T1.tsv VERUS_CARGO_FLAGS='--features verus' VERUS_THREADS=8)" \
+  "VERUS_CARGO_FLAGS='--features verus' VERUS_FLAGS='' VERUS_THREADS='8' sh $home/make/mutants.sh --changed origin/main verus/mutants/T1.tsv"
+expect "make -n verus-mutants takes VERUS_CARGO_FLAGS' --manifest-path for kani checks" \
+  "$(shows verus-mutants VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml')" \
+  "VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml' VERUS_FLAGS='' VERUS_THREADS='' KANI_MANIFEST='crates/uutils/Cargo.toml' sh $home/make/mutants.sh"
+expect "make -n verus-mutants-check" "$(shows verus-mutants-check)" "sh $home/make/mutants.sh --check"
+expect "make -n verus-mutants-check, a list" "$(shows verus-mutants-check MUTANTS_ARGS=verus/mutants/T1.tsv)" \
+  "sh $home/make/mutants.sh --check verus/mutants/T1.tsv"
 
 # lint-unsafe passes the port's settings to lint-unsafe.sh; its manifest
 # is KANI_MANIFEST's unless the port gives its own.

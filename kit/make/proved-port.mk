@@ -3,7 +3,7 @@
 # lint-unsafe.sh, noalias.sh, codegen.sh, perf-budget.sh, perf-budget.rs,
 # skip-summary.sh, glibc-max.sh, known-failures.sh, header-check.sh,
 # abi-elf.sh, kani-quotes.sh, deviations.sh, ledger-active.sh,
-# known-cites.sh, consumers.sh, fuzz-diff.h, fuzz-diff.c (the
+# known-cites.sh, consumers.sh, mutants.sh, fuzz-diff.h, fuzz-diff.c (the
 # differential fuzzer's driver shell, which a port compiles into its
 # driver; no target) and VERUS-FILES, in
 # /usr/share/proved-port/make/, the kit's templates in
@@ -63,6 +63,16 @@
 #   kani-regular      kani.sh one harness at a time in regular format
 #                     with CBMC's --verbosity 9, failing on
 #                     KANI_IGNORING_PATTERN (challoc's kani-ignoring).
+#   verus-mutants     mutants.sh: each proof mutant a list of
+#                     MUTANTS_DIR names is applied to a copy of the tree
+#                     and must be refused by the check its theorem says
+#                     (Verus, Kani, a test, the compiler or a make
+#                     target), with one line for each mutant and a
+#                     summary that names the commit; MUTANTS_BASE=<rev>
+#                     runs only the lists a change since it touches.
+#   verus-mutants-check
+#                     mutants.sh --check: the lists' form, and that each
+#                     edit still applies to the tree; no cargo runs.
 #   lint-unsafe       lint-unsafe.sh: every crate but UNSAFE_CRATES
 #                     forbids unsafe code, at its roots and on rustc's
 #                     command line for every target, and with
@@ -342,7 +352,31 @@ export KANI_CRATES KANI_FLAGS KANI_LIST_FLAGS KANI_JOBS KANI_FORMAT KANI_CBMC_AR
   KANI_ONLY KANI_EXCLUDE KANI_HARNESS KANI_SHARD KANI_SHARDS KANI_WEIGHTS \
   KANI_FAIL_PATTERN KANI_VERSION KANI_NONE
 
-.PHONY: verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify
+# --- proof mutants ----------------------------------------------------------
+# mutants.sh reads these from its environment; its header says what each
+# does, and how a list (MUTANTS_DIR/<ID>.tsv) names a theorem's mutants
+# and what must refuse each. MUTANTS_BASE, when set, runs only the lists
+# a change since that revision touches (--changed: the list, its theorem
+# file or a file it edits); the check passes the pull request's base.
+# MUTANTS_ARGS go to mutants.sh after the options (list files to run).
+# The verus checks of a mutant take VERUS_CARGO_FLAGS, VERUS_FLAGS and
+# VERUS_THREADS as `make verus` does, and its kani checks the KANI_
+# settings above.
+MUTANTS_DIR ?= verus/mutants
+MUTANTS_THEOREMS ?= verus/theorems
+MUTANTS_JOBS ?=
+MUTANTS_SHARD ?=
+MUTANTS_SHARDS ?=
+MUTANTS_TIMEOUT ?=
+MUTANTS_CARGO_FLAGS ?=
+MUTANTS_BASE ?=
+MUTANTS_ARGS ?=
+export MUTANTS_DIR MUTANTS_THEOREMS MUTANTS_JOBS MUTANTS_SHARD MUTANTS_SHARDS \
+  MUTANTS_TIMEOUT MUTANTS_CARGO_FLAGS
+mutants_env = VERUS_CARGO_FLAGS='$(strip $(VERUS_CARGO_FLAGS))' VERUS_FLAGS='$(strip $(VERUS_FLAGS))' \
+  VERUS_THREADS='$(strip $(VERUS_THREADS))' $(kani_env)
+
+.PHONY: verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify
 
 verus: ## the Verus proofs, then the coverage floor and rlimit headroom (VERUS_BASE=<rev> or none)
 	$(verus_proofs_recipe)
@@ -392,6 +426,14 @@ kani-regular: ## every Kani harness one at a time in regular format with CBMC's 
 	$(if $(strip $(KANI_IGNORING_PATTERN)),,$(error $(kani_ignoring_empty)))
 	$(if $(findstring --verbosity,$(KANI_CBMC_ARGS)),$(error $(kani_cbmc_verbosity)))
 	KANI_JOBS= KANI_FORMAT=regular KANI_CBMC_ARGS='$(strip $(KANI_CBMC_ARGS) --verbosity 9)' KANI_FAIL_PATTERN='$(KANI_IGNORING_PATTERN)' $(kani_env)sh $(PROVED_PORT_MAKE)kani.sh $(KANI_ARGS)
+
+verus-mutants: ## the proof mutants: each must be refused as its theorem says (mutants.sh; MUTANTS_BASE=<rev> for the changed lists)
+	$(proved_port_version_check)
+	$(mutants_env)sh $(PROVED_PORT_MAKE)mutants.sh $(if $(strip $(MUTANTS_BASE)),--changed $(strip $(MUTANTS_BASE))) $(MUTANTS_ARGS)
+
+verus-mutants-check: ## the proof mutants' lists still apply to the tree, with no cargo run (mutants.sh --check)
+	$(proved_port_version_check)
+	sh $(PROVED_PORT_MAKE)mutants.sh --check $(MUTANTS_ARGS)
 
 # --- unsafe code -----------------------------------------------------------
 # lint-unsafe.sh reads these from its environment; its header says what
