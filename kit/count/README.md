@@ -66,14 +66,15 @@ gives that crate's row), each coverage floor line, and the rlimit
 headroom line with `max-share` followed by the three largest shares in
 a code block. A part the run did not check is named instead (no
 `--floor`, no `--rlimit`), and so is a table with no row (a `[ledger]`
-run that counted no crate). A crate's name stays one cell, a `|` in it
-escaped and a tab written `\t`, so the figures stay under their
-headers. The last line gives the counter's
-exit status, so a check the block does not quote (the badge, a ratchet
-against the base) cannot fail behind lines that all read `ok`. The
-block comes on every run that reaches its end, whether the floor or
-the headroom passed or failed, and changes no
-exit status. A run that stops earlier (a proof that failed, so `make
+run that counted no crate). What the block quotes stays on its line
+and in its cell: a control character (a tab, a line break) is written
+as its escape (`\t`, `\n`), and in a table a `\` or `|` is escaped too,
+so a crate's name cannot move a figure out from under its header. The
+last line gives the counter's exit status, so a check the block does
+not quote (the badge, a ratchet against the base) cannot fail behind
+lines that all read `ok`. The block comes on every run that reaches
+its end, whether the floor or the headroom passed or failed, and
+changes no exit status. A run that stops earlier (a proof that failed, so `make
 verus` never ran the counter; a file that did not parse; an error that
 exits 2) prints none, and its log says why. `make verus` and `make
 verus-count` pass it unless the port empties `VERUS_SUMMARY`.

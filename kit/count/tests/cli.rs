@@ -9000,9 +9000,27 @@ fn skip_packages_turned_on_is_a_narrowing() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// A row of the counter's report as `--summary` writes it in Markdown.
+/// A row of the counter's report as `--summary` writes it in Markdown,
+/// for the fixtures' rows, whose cells hold no `|`, `\` or control
+/// character (summary.rs's tests cover those).
 fn md_row(row: &str) -> String {
     format!("| {} |", row.split('\t').collect::<Vec<_>>().join(" | "))
+}
+
+/// The cells a Markdown table parser finds in the row `line`: it splits
+/// the row at each `|` that no `\` escapes.
+fn md_cells(line: &str) -> usize {
+    let mut bars = 0;
+    let mut escaped = false;
+    for c in line.chars() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '|' => bars += 1,
+            _ => {}
+        }
+    }
+    bars - 1
 }
 
 /// The `--summary` block of `out`: from its `::sandbox-summary::` line to
@@ -9303,22 +9321,32 @@ fn the_summary_keeps_each_ledger_table_s_header_and_row() {
             at += i + want.len();
         }
     }
-    // A crate whose name holds a tab (a `members` entry's `name`): the
-    // name stays one cell, its tab written `\t`, and the figures stay
-    // under their headers.
-    fs::write(
-        dir.join("verus/count.toml"),
-        "[crates]\nmembers = [{ name = \"a\\t99\", path = \"crates/a\" }]\n[ledger]\ndir = \"verus/ledger\"\n",
-    )
-    .expect("write");
-    let (got, out, err) = count(&dir, &["--summary"]);
-    assert_eq!(got, 0, "a tab in the name: {out:?}, {err:?}");
-    let block = summary_of(&out);
-    let rows: Vec<&str> = block.lines().filter(|l| l.starts_with("| a")).collect();
-    assert!(
-        rows.len() == 2 && rows.iter().all(|r| r.starts_with("| a\\t99 | 1 | ")),
-        "a tab in the name: {rows:?} in {block:?}"
-    );
+    // A crate whose name (a `members` entry's `name`, here in TOML's
+    // escapes) holds a tab, line breaks, or a `\` and a `|`: the name
+    // stays one cell on one line, and the figures stay under their
+    // headers.
+    const MEMBER: &str = "[crates]\nmembers = [{ name = \"NAME\", path = \"crates/a\" }]\n[ledger]\ndir = \"verus/ledger\"\n";
+    for (toml, cell) in [
+        (r"a\t99", r"a\t99"),
+        (r"a\n\nb", r"a\n\nb"),
+        (r"a\\|b", r"a\\\|b"),
+    ] {
+        let config = MEMBER.replace("NAME", toml);
+        fs::write(dir.join("verus/count.toml"), config).expect("write");
+        let (got, out, err) = count(&dir, &["--summary"]);
+        assert_eq!(got, 0, "{toml}: {out:?}, {err:?}");
+        let block = summary_of(&out);
+        let headers: Vec<&str> = block.lines().filter(|l| l.starts_with("| c")).collect();
+        let rows: Vec<&str> = block.lines().filter(|l| l.starts_with("| a")).collect();
+        let row = format!("| {cell} | 1 | ");
+        assert!(
+            headers.len() == 2 && rows.len() == 2 && rows.iter().all(|r| r.starts_with(&row)),
+            "{toml}: {rows:?} in {block:?}"
+        );
+        for (h, r) in headers.iter().zip(&rows) {
+            assert_eq!(md_cells(r), md_cells(h), "{toml}: {r:?} under {h:?}");
+        }
+    }
     fs::write(
         dir.join("verus/count.toml"),
         format!("{PLAIN}[ledger]\ndir = \"verus/ledger\"\n"),
