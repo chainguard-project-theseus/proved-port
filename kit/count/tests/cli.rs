@@ -9191,11 +9191,15 @@ fn the_summary_quotes_the_figures_after_the_rest() {
         got == 2 && err.contains("--badge prints the badge line and checks nothing"),
         "--badge --summary: got = exit {got}, {err:?}"
     );
-    // A base with no FLOOR: the line that says so is quoted too.
+    // A base with no FLOOR, from before the configuration named one: the
+    // line that says so is quoted too.
     let _ = run("50.0", 18_000_000, &[]);
+    let config = fs::read_to_string(dir.join("verus/count.toml")).expect("read");
+    fs::write(dir.join("verus/count.toml"), PLAIN).expect("write");
     git(&dir, &["init", "-q"]);
     git(&dir, &["add", "crates", "verus/count.toml"]);
     git(&dir, &["commit", "-q", "-m", "no floor"]);
+    fs::write(dir.join("verus/count.toml"), config).expect("write");
     let (got, out, err) = count(
         &dir,
         &[
