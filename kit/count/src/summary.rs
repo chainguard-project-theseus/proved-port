@@ -280,7 +280,10 @@ mod tests {
             (r"a\|b", r"a\\\|b"),
             (r"a\", r"a\\"),
             ("a\u{7}b", r"a\u{7}b"),
-            ("a\n::end-sandbox-summary::\n", r"a\n::end-sandbox-summary::\n"),
+            (
+                "a\n::end-sandbox-summary::\n",
+                r"a\n::end-sandbox-summary::\n",
+            ),
         ] {
             let row = format!("{name}\t1\t0");
             let s = Summary {
