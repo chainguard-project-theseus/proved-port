@@ -68,8 +68,9 @@
 #                     and must be refused by the check its theorem says
 #                     (Verus, Kani, a test, the compiler or a make
 #                     target), with one line for each mutant and a
-#                     summary that names the commit; MUTANTS_BASE=<rev>
-#                     runs only the lists a change since it touches.
+#                     summary that names the commit; MUTANTS_BASE=<rev>,
+#                     else VERUS_BASE=<rev> (not none), runs only the
+#                     lists a change since it touches.
 #   verus-mutants-check
 #                     mutants.sh --check: the lists' form, and that each
 #                     edit still applies to the tree; no cargo runs.
@@ -357,7 +358,10 @@ export KANI_CRATES KANI_FLAGS KANI_LIST_FLAGS KANI_JOBS KANI_FORMAT KANI_CBMC_AR
 # does, and how a list (MUTANTS_DIR/<ID>.tsv) names a theorem's mutants
 # and what must refuse each. MUTANTS_BASE, when set, runs only the lists
 # a change since that revision touches (--changed: the list, its theorem
-# file or a file it edits); the check passes the pull request's base.
+# file or a file it edits); when it is empty, VERUS_BASE does, unless it
+# is empty or none. The mutants check passes the pull request's base as
+# VERUS_BASE, as the verus check does: kit-calls lets a call check set
+# VERUS_BASE to that base, and no MUTANTS_ variable.
 # MUTANTS_ARGS go to mutants.sh after the options (list files to run).
 # The verus checks of a mutant take VERUS_CARGO_FLAGS, VERUS_FLAGS and
 # VERUS_THREADS as `make verus` does, and its kani checks the KANI_
@@ -373,6 +377,7 @@ MUTANTS_BASE ?=
 MUTANTS_ARGS ?=
 export MUTANTS_DIR MUTANTS_THEOREMS MUTANTS_JOBS MUTANTS_SHARD MUTANTS_SHARDS \
   MUTANTS_TIMEOUT MUTANTS_CARGO_FLAGS
+mutants_base = $(strip $(or $(strip $(MUTANTS_BASE)),$(filter-out none,$(strip $(VERUS_BASE)))))
 mutants_env = VERUS_CARGO_FLAGS='$(strip $(VERUS_CARGO_FLAGS))' VERUS_FLAGS='$(strip $(VERUS_FLAGS))' \
   VERUS_THREADS='$(strip $(VERUS_THREADS))' $(kani_env)
 
@@ -427,9 +432,9 @@ kani-regular: ## every Kani harness one at a time in regular format with CBMC's 
 	$(if $(findstring --verbosity,$(KANI_CBMC_ARGS)),$(error $(kani_cbmc_verbosity)))
 	KANI_JOBS= KANI_FORMAT=regular KANI_CBMC_ARGS='$(strip $(KANI_CBMC_ARGS) --verbosity 9)' KANI_FAIL_PATTERN='$(KANI_IGNORING_PATTERN)' $(kani_env)sh $(PROVED_PORT_MAKE)kani.sh $(KANI_ARGS)
 
-verus-mutants: ## the proof mutants: each must be refused as its theorem says (mutants.sh; MUTANTS_BASE=<rev> for the changed lists)
+verus-mutants: ## the proof mutants: each must be refused as its theorem says (mutants.sh; MUTANTS_BASE or VERUS_BASE=<rev> for the changed lists)
 	$(proved_port_version_check)
-	$(mutants_env)sh $(PROVED_PORT_MAKE)mutants.sh $(if $(strip $(MUTANTS_BASE)),--changed $(strip $(MUTANTS_BASE))) $(MUTANTS_ARGS)
+	$(mutants_env)sh $(PROVED_PORT_MAKE)mutants.sh $(if $(mutants_base),--changed $(mutants_base)) $(MUTANTS_ARGS)
 
 verus-mutants-check: ## the proof mutants' lists still apply to the tree, with no cargo run (mutants.sh --check)
 	$(proved_port_version_check)
@@ -835,7 +840,7 @@ kit-calls: ## the port's checks call the kit's targets and run no in-tree copy i
 # NAME.c a built-in rule would build it from.
 VERIFY_TARGETS ?= verus kani
 # The kit's targets, .PHONY above (verify aside).
-proved_port_phony = verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls
+proved_port_phony = verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls
 verify_targets_on_disk = $(wildcard $(filter-out $(proved_port_phony),$(VERIFY_TARGETS)))
 verify_targets_empty = VERIFY_TARGETS is empty: the port's Makefile lists the targets its checks verify with (by default verus kani)
 verify_targets_self = VERIFY_TARGETS names verify, which would run itself without end

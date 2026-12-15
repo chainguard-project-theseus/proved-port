@@ -420,13 +420,22 @@ expect "make -n kani-regular keeps the port's CBMC arguments and KANI_ARGS" \
   "KANI_JOBS= KANI_FORMAT=regular KANI_CBMC_ARGS='--unwind 4 --verbosity 9' KANI_FAIL_PATTERN='warning: ignoring' sh $home/make/kani.sh --features quantum8"
 
 # verus-mutants passes make verus's cargo and Verus settings and the
-# KANI_MANIFEST to mutants.sh; MUTANTS_BASE becomes --changed, and
-# MUTANTS_ARGS follow. verus-mutants-check runs no cargo and takes none.
+# KANI_MANIFEST to mutants.sh; MUTANTS_BASE, else VERUS_BASE unless it
+# is none, becomes --changed, and MUTANTS_ARGS follow. verus-mutants-check runs no cargo and takes none.
 expect "make -n verus-mutants" "$(shows verus-mutants)" \
   "VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' sh $home/make/mutants.sh"
 expect "make -n verus-mutants, a base, a list, the Verus settings" \
   "$(shows verus-mutants MUTANTS_BASE=origin/main MUTANTS_ARGS=verus/mutants/T1.tsv VERUS_CARGO_FLAGS='--features verus' VERUS_THREADS=8)" \
   "VERUS_CARGO_FLAGS='--features verus' VERUS_FLAGS='' VERUS_THREADS='8' sh $home/make/mutants.sh --changed origin/main verus/mutants/T1.tsv"
+expect "make -n verus-mutants, the mutants check's VERUS_BASE" \
+  "$(shows verus-mutants VERUS_BASE=0123abc)" \
+  "VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' sh $home/make/mutants.sh --changed 0123abc"
+expect "make -n verus-mutants, VERUS_BASE=none runs every list" \
+  "$(shows verus-mutants VERUS_BASE=none)" \
+  "VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' sh $home/make/mutants.sh"
+expect "make -n verus-mutants, MUTANTS_BASE over VERUS_BASE" \
+  "$(shows verus-mutants VERUS_BASE=0123abc MUTANTS_BASE=origin/main)" \
+  "VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' sh $home/make/mutants.sh --changed origin/main"
 expect "make -n verus-mutants takes VERUS_CARGO_FLAGS' --manifest-path for kani checks" \
   "$(shows verus-mutants VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml')" \
   "VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml' VERUS_FLAGS='' VERUS_THREADS='' KANI_MANIFEST='crates/uutils/Cargo.toml' sh $home/make/mutants.sh"
@@ -862,7 +871,7 @@ rmdir "$port/verus/make" "$port/verus/count"
 # A pin KIT does not record, or none, fails every kit target before it
 # runs anything; another counter first on PATH fails verus and
 # verus-count, the targets that run it.
-for t in verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify; do
+for t in verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify; do
   for p in "PROVED_PORT_VERSION=0.0.0-other" "PROVED_PORT_VERSION="; do
     case $p in
       *=) msg="PROVED_PORT_VERSION is not set" ;;
