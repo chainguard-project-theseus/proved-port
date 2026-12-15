@@ -18,7 +18,9 @@
 #     check refuses, an unknown check, a MUTANT its theorem lacks, a
 #     missing theorem file, lines of a mutant apart, a later line with a
 #     KILL, malformed lines and FILE#N/M forms, an equivalent mutant with
-#     no PASS, a file that does not exist, an empty list;
+#     no reason, a file that does not exist, an empty list;
+#   - an equivalent mutant with no PASS runs no check, and a verus check
+#     with no MODULE verifies the whole crate;
 #   - a check that fails on the unmutated copy exits 2;
 #   - --check reports a stale line, runs no cargo, and passes a good list;
 #   - --changed picks the lists whose list, theorem or FILE changed, and
@@ -236,8 +238,12 @@ theorem EQKILL e1
 row EQKILL e1 src/a.rs '    1' '    1 // BROKEN_TEST' 'equivalent: nothing reads it' 'test core'
 theorem UNKNOWN u1 u2 u3
 row UNKNOWN u1 src/a.rs '    1' '    2' 'prove core'
-row UNKNOWN u2 src/a.rs '    1' '    2' 'verus core'
+row UNKNOWN u2 src/a.rs '    1' '    2' 'verus'
 row UNKNOWN u3 src/a.rs '    1' '    2' 'test core' 'verus core a; miri core'
+theorem EQNOPASS q1
+row EQNOPASS q1 src/a.rs 'let x' 'let _x' 'equivalent: the name is unused'
+theorem VNOMOD v1
+row VNOMOD v1 src/a.rs '    1' '    1 // BROKEN_PROOF' 'verus core'
 theorem NOTINTHM m1
 row NOTINTHM m1 src/a.rs '    1' '    1 // BROKEN_TEST' 'test core'
 row NOTINTHM late src/a.rs '    1' '    1 // BROKEN_TEST' 'test core'
@@ -257,7 +263,7 @@ row FORM f4 'src/a.rs#01/2' '2;' 'x' 'test core'
 row FORM f5 'src/a.rs#1/2' '2;' 'x' 'equivalent: no' 'test core'
 row FORM f6 '../a.rs' 'fn one' 'x' 'test core'
 row FORM f7 src/a.rs '' 'x' 'test core'
-row FORM f8 src/a.rs 'fn one' 'x' 'equivalent: unused'
+row FORM f8 src/a.rs 'fn one' 'x' 'equivalent:'
 row FORM 'f 9' src/a.rs 'fn one' 'x' 'test core'
 theorem NOFILE nf1
 row NOFILE nf1 src/none.rs 'fn one' 'x' 'test core'
@@ -282,8 +288,15 @@ one NOBUILD 1 'BAD verus/mutants/NOBUILD.tsv:1 NOBUILD/nb1: verus core a fails b
 one PASSREF 1 'BAD verus/mutants/PASSREF.tsv:1 PASSREF/p1: refused by verus core a, which the line says it passes: error: postcondition not satisfied (src/a.rs:1:1)'
 one EQKILL 1 "BAD verus/mutants/EQKILL.tsv:1 EQKILL/e1: refused by test core, which the line says it passes: thread 'tests::one' panicked at src/a.rs:9:5:"
 one UNKNOWN 1 'BAD verus/mutants/UNKNOWN.tsv:1 UNKNOWN/u1: unknown KILL: prove core' \
-	'BAD verus/mutants/UNKNOWN.tsv:2 UNKNOWN/u2: unknown KILL: verus core' \
+	'BAD verus/mutants/UNKNOWN.tsv:2 UNKNOWN/u2: unknown KILL: verus' \
 	'BAD verus/mutants/UNKNOWN.tsv:3 UNKNOWN/u3: unknown PASS check: miri core'
+# An equivalent mutant with no PASS runs nothing; a verus check with
+# no MODULE verifies the whole crate.
+: > "$STUB_LOG"
+one EQNOPASS 0 'EQUIVALENT EQNOPASS/q1: the name is unused'
+[ ! -s "$STUB_LOG" ] || fail "EQNOPASS: an equivalent mutant with no PASS ran $(cat "$STUB_LOG")"
+one VNOMOD 0 'KILLED VNOMOD/v1 by verus core: error: postcondition not satisfied (src/a.rs:1:1)'
+grep -q '^cargo verus focus --locked -p core -- *CARGO' "$STUB_LOG" || fail "VNOMOD: got = $(cat "$STUB_LOG"), want = cargo verus focus with no --verify-only-module"
 one NOTINTHM 1 'KILLED NOTINTHM/m1 by test core: thread '"'"'tests::one'"'"' panicked at src/a.rs:9:5:' \
 	'BAD verus/mutants/NOTINTHM.tsv:2 NOTINTHM/late: late is not in verus/theorems/NOTINTHM.md'"'"'s "Mutants" section'
 one NOTHM 1 'BAD verus/mutants/NOTHM.tsv:1 NOTHM: no theorem file verus/theorems/NOTHM.md for the list'
@@ -300,7 +313,7 @@ one FORM 1 'BAD verus/mutants/FORM.tsv:1 FORM/f1: want MUTANT<TAB>FILE<TAB>FROM<
 	'BAD verus/mutants/FORM.tsv:5 FORM/f5: a mutant marked equivalent names one place: widen FROM until it occurs once and write FILE alone: src/a.rs#1/2' \
 	'BAD verus/mutants/FORM.tsv:6 FORM/f6: FILE is a path from the root, with no . or .. part: ../a.rs' \
 	'BAD verus/mutants/FORM.tsv:7 FORM/f7: FROM is empty' \
-	'BAD verus/mutants/FORM.tsv:8 FORM/f8: a mutant marked `equivalent: REASON` gives the reason and names in PASS what it passes' \
+	'BAD verus/mutants/FORM.tsv:8 FORM/f8: a mutant marked equivalent gives the reason: `equivalent: REASON`' \
 	'BAD verus/mutants/FORM.tsv:9 FORM/f 9: MUTANT is letters, digits, _, . and -: f 9' \
 	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 0 survived, 0 timeouts, 9 bad, in 1 lists"
 one NOFILE 1 'BAD verus/mutants/NOFILE.tsv:1 NOFILE/nf1: no file src/none.rs'

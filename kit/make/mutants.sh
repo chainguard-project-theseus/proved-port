@@ -28,10 +28,10 @@
 #           backslash, so a FROM may span lines.
 #   TO      its replacement, with the same escapes; it may be empty.
 #   KILL    what must refuse the mutant, one of:
-#             verus CRATE MODULE   `cargo verus focus -p CRATE` with
-#                                  `--verify-only-module MODULE` prints a
-#                                  `verification results:: ... N errors`
-#                                  line with N > 0
+#             verus CRATE [MODULE] `cargo verus focus -p CRATE`, with
+#                                  `--verify-only-module MODULE` when
+#                                  given, prints a `verification
+#                                  results:: ... N errors` line with N > 0
 #             kani CRATE HARNESS   kani.sh with KANI_CRATES=CRATE and
 #                                  KANI_HARNESS=HARNESS prints
 #                                  `VERIFICATION:- FAILED`
@@ -41,9 +41,10 @@
 #                                  fails: the compiler refuses it
 #             make TARGET          `make TARGET` fails (the port's own
 #                                  test script)
-#             equivalent: REASON   nothing has to refuse it; PASS must
-#                                  then name what it passes, and the run
-#                                  fails if any of that refuses it
+#             equivalent: REASON   nothing has to refuse it, and nothing
+#                                  runs it but its PASS checks, if any:
+#                                  the run fails if one of them
+#                                  refuses it
 #   PASS    checks of the KILL forms above, separated by `;`, that the
 #           mutant must pass before KILL runs: "Verus takes it, test X
 #           refuses it" is checked as the theorem states it, not only
@@ -272,8 +273,8 @@ parse() {
 		}
 		if (path == "" || path ~ /^\// || path ~ /(^|\/)\.\.?(\/|$)/) { bad("FILE is a path from the root, with no . or .. part: " file); next }
 		if (from == "") { bad("FROM is empty"); next }
-		if (mkill ~ /^equivalent:/ && (mkill !~ /^equivalent: ./ || mpass == "")) {
-			bad("a mutant marked `equivalent: REASON` gives the reason and names in PASS what it passes"); next
+		if (mkill ~ /^equivalent:/ && mkill !~ /^equivalent: ./) {
+			bad("a mutant marked equivalent gives the reason: `equivalent: REASON`"); next
 		}
 		buf[++nbuf] = "OK" us list ":" NR us id us path us occ us occs us from us to us mkill us mpass
 	}
@@ -296,8 +297,8 @@ spec() {
 		case $w in *[!A-Za-z0-9_:./-]*) return 1 ;; esac
 	done
 	case ${1-} in
-	verus | kani) [ $# -eq 3 ] ;;
-	test) [ $# -eq 2 ] || [ $# -eq 3 ] ;;
+	kani) [ $# -eq 3 ] ;;
+	verus | test) [ $# -eq 2 ] || [ $# -eq 3 ] ;;
 	build | make) [ $# -eq 2 ] ;;
 	*) return 1 ;;
 	esac
@@ -492,7 +493,7 @@ run() {
 	case $_kind in
 	verus)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec $_to cargo verus focus --locked -p "$1" ${VERUS_CARGO_FLAGS:-} -- --verify-only-module "$2" ${VERUS_THREADS:+--num-threads "$VERUS_THREADS"} ${VERUS_FLAGS:-}) > "$_log" 2>&1
+		(cd "$_d" && exec $_to cargo verus focus --locked -p "$1" ${VERUS_CARGO_FLAGS:-} -- ${2:+--verify-only-module "$2"} ${VERUS_THREADS:+--num-threads "$VERUS_THREADS"} ${VERUS_FLAGS:-}) > "$_log" 2>&1
 		;;
 	kani)
 		# shellcheck disable=SC2086
