@@ -9241,6 +9241,24 @@ fn the_summary_quotes_the_figures_after_the_rest() {
         line.starts_with("ok coverage floor: ") && block.contains(&format!("- {line}\n")),
         "base with no FLOOR: no {line:?} in {block:?}"
     );
+    // A FLOOR path holding a line break: each coverage floor verdict is
+    // still one line of the block, its break written `\n`.
+    let odd = dir.join("verus/F\nLOOR");
+    fs::copy(dir.join("verus/FLOOR"), &odd).expect("copy");
+    let config = format!("{PLAIN}[floor]\npath = \"verus/F\\nLOOR\"\n");
+    fs::write(dir.join("verus/count.toml"), config).expect("write");
+    let odd = odd.to_string_lossy().into_owned();
+    let args = ["--floor", odd.as_str(), "--no-base", "--summary"];
+    let (got, out, err) = count(&dir, &args);
+    assert_eq!(got, 0, "a FLOOR path with a line break: {out:?}, {err:?}");
+    let block = summary_of(&out);
+    let verdicts: Vec<&str> = block.lines().filter(|l| l.starts_with("- ok")).collect();
+    let raise = r"; raise verus/F\nLOOR to `";
+    assert!(
+        verdicts.len() == 4 && verdicts.iter().all(|l| l.contains(raise)),
+        "a FLOOR path with a line break: {verdicts:?} in {block:?}"
+    );
+    assert!(!block.contains("\nLOOR"), "{block:?}");
     let _ = fs::remove_dir_all(&dir);
 }
 

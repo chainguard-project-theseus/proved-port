@@ -8021,9 +8021,10 @@ fn main() {
         if let Some(name) = fig.missing(&head.floor) {
             usage(format!("{}: want a {name} figure", f.display()));
         }
-        let (mut ok, report) = fig.check_with_room(&shipped, &head.floor, &room);
-        print!("{report}");
-        let mut floor_lines: Vec<String> = report.lines().map(str::to_owned).collect();
+        let (mut ok, mut floor_lines) = fig.verdicts_with_room(&shipped, &head.floor, &room);
+        for v in &floor_lines {
+            println!("{v}");
+        }
         if let Some(b) = &cfg.badge {
             ok &= check_badge(&root, &b.path, &cfg.floor.path, &head.floor);
         }
@@ -8034,9 +8035,11 @@ fn main() {
                     let base = fig
                         .for_base(cfg.floor.renamed_from.as_deref())
                         .read(&text, &format!("{rev}:{path}"));
-                    let (lowering_ok, report) = fig.lowering(&head, &base);
-                    print!("{report}");
-                    floor_lines.extend(report.lines().map(str::to_owned));
+                    let (lowering_ok, verdicts) = fig.lowering_verdicts(&head, &base);
+                    for v in &verdicts {
+                        println!("{v}");
+                    }
+                    floor_lines.extend(verdicts);
                     ok &= lowering_ok;
                 }
                 Ok((path, None)) => {
@@ -9421,11 +9424,14 @@ impl Figures {
     /// set lower with a `lowered FIGURE P REASON` line naming that figure and
     /// value that the base's file does not already have, so lowering the floor
     /// is never silent and an old reason never covers a new drop. A figure
-    /// the base does not give is not compared.
-    fn lowering(&self, head: &FloorFile, base: &FloorFile) -> (bool, String) {
+    /// the base does not give is not compared. One verdict per figure
+    /// compared, without its newline: a verdict holds `[floor] path`,
+    /// which may hold a line break, so the verdicts are kept apart rather
+    /// than read back from the log's lines (`--summary`).
+    fn lowering_verdicts(&self, head: &FloorFile, base: &FloorFile) -> (bool, Vec<String>) {
         let file = &self.file;
         let mut ok = true;
-        let mut report = String::new();
+        let mut verdicts = Vec::new();
         for (k, name) in self.names.iter().enumerate() {
             let (Some(h), Some(b)) = (head.floor.0[k], base.floor.0[k]) else {
                 continue;
@@ -9437,22 +9443,29 @@ impl Figures {
                 key == name && *v == h && !base.lowered.iter().any(|(bk, bv)| bk == key && bv == v)
             });
             if explained {
-                report += &format!(
-                    "ok coverage floor: {name} lowered from {}% to {}%, with a reason\n",
+                verdicts.push(format!(
+                    "ok coverage floor: {name} lowered from {}% to {}%, with a reason",
                     shown(b),
                     shown(h)
-                );
+                ));
             } else {
                 ok = false;
-                report += &format!(
-                    "FAIL coverage floor: {file} lowers {name} from {}% to {}% with no `lowered {name} {} <reason>` line\n",
+                verdicts.push(format!(
+                    "FAIL coverage floor: {file} lowers {name} from {}% to {}% with no `lowered {name} {} <reason>` line",
                     shown(b),
                     shown(h),
                     shown(h)
-                );
+                ));
             }
         }
-        (ok, report)
+        (ok, verdicts)
+    }
+
+    /// [`Figures::lowering_verdicts`] as the log prints them.
+    #[cfg(test)]
+    fn lowering(&self, head: &FloorFile, base: &FloorFile) -> (bool, String) {
+        let (ok, verdicts) = self.lowering_verdicts(head, base);
+        (ok, log_of(&verdicts))
     }
 
     /// Whether `got` meets `want`, with one line per figure `want` gives
@@ -9467,11 +9480,13 @@ impl Figures {
     /// (the share with `[floor]`'s room for unverified code, #100) rather
     /// than `got`'s: a share above its floor names `room`'s figure to
     /// record where that is above the floor, and no raise where it is not.
-    /// Whether the run passes is `got`'s alone.
-    fn check_with_room(&self, got: &Floor, want: &Floor, room: &Floor) -> (bool, String) {
+    /// Whether the run passes is `got`'s alone. The verdicts are kept
+    /// apart, without their newlines, as [`Figures::lowering_verdicts`]'s
+    /// are.
+    fn verdicts_with_room(&self, got: &Floor, want: &Floor, room: &Floor) -> (bool, Vec<String>) {
         let file = &self.file;
         let mut ok = true;
-        let mut report = String::new();
+        let mut verdicts = Vec::new();
         for (k, name) in self.names.iter().enumerate() {
             let (Some(g), Some(w)) = (got.0[k], want.0[k]) else {
                 continue;
@@ -9480,34 +9495,52 @@ impl Figures {
             let what = MEANING[k];
             if g < w {
                 ok = false;
-                report += &format!(
-                    "FAIL coverage floor: {name} {what} {}%, below the floor's {}%\n",
+                verdicts.push(format!(
+                    "FAIL coverage floor: {name} {what} {}%, below the floor's {}%",
                     shown(g),
                     shown(w)
-                );
+                ));
             } else if g > w && r > w {
-                report += &format!(
-                    "ok coverage floor: {name} {what} {}%, above the floor's {}%; raise {file} to `{name} {}`\n",
+                verdicts.push(format!(
+                    "ok coverage floor: {name} {what} {}%, above the floor's {}%; raise {file} to `{name} {}`",
                     shown(g),
                     shown(w),
                     shown(r)
-                );
+                ));
             } else if g > w {
-                report += &format!(
-                    "ok coverage floor: {name} {what} {}%, above the floor's {}% but within [floor]'s room for unverified code ({}%): no raise\n",
+                verdicts.push(format!(
+                    "ok coverage floor: {name} {what} {}%, above the floor's {}% but within [floor]'s room for unverified code ({}%): no raise",
                     shown(g),
                     shown(w),
                     shown(r)
-                );
+                ));
             } else {
-                report += &format!(
-                    "ok coverage floor: {name} {what} {}%, at the floor\n",
+                verdicts.push(format!(
+                    "ok coverage floor: {name} {what} {}%, at the floor",
                     shown(g)
-                );
+                ));
             }
         }
-        (ok, report)
+        (ok, verdicts)
     }
+
+    /// [`Figures::verdicts_with_room`] as the log prints them.
+    #[cfg(test)]
+    fn check_with_room(&self, got: &Floor, want: &Floor, room: &Floor) -> (bool, String) {
+        let (ok, verdicts) = self.verdicts_with_room(got, want, room);
+        (ok, log_of(&verdicts))
+    }
+}
+
+/// Verdicts as the log prints them: each on a line of its own.
+#[cfg(test)]
+fn log_of(verdicts: &[String]) -> String {
+    let mut log = String::new();
+    for v in verdicts {
+        log += v;
+        log += "\n";
+    }
+    log
 }
 
 /// The one coverage badge line FLOOR's `functions` and `lines` figures

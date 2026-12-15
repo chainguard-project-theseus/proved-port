@@ -27,10 +27,13 @@ where it reports drift.
   has no `shipped` row), each coverage floor line, and the rlimit
   headroom line with `max-share` and the three largest shares. A part
   the run did not check, or a table with no row, is named, and the last
-  line gives the counter's exit status. It comes on every run that reaches
-  its end, passed or failed, and changes no exit status; a run that
-  stops earlier prints none. `make verus` and `make verus-count` pass it
-  while `VERUS_SUMMARY` is non-empty, its default.
+  line gives the counter's exit status. What it quotes stays on its line
+  and in its cell: a control character (a tab, a line break, in a
+  crate's name or in `[floor] path`) is written as its escape (`\t`,
+  `\n`), and in a table a `\` or `|` is escaped too. It comes on every
+  run that reaches its end, passed or failed, and changes no exit
+  status; a run that stops earlier prints none. `make verus` and `make
+  verus-count` pass it while `VERUS_SUMMARY` is non-empty, its default.
 
 ### Porting notes
 
