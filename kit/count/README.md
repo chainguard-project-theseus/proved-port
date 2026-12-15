@@ -66,8 +66,9 @@ gives that crate's row), each coverage floor line, and the rlimit
 headroom line with `max-share` followed by the three largest shares in
 a code block. A part the run did not check is named instead (no
 `--floor`, no `--rlimit`), and so is a table with no row (a `[ledger]`
-run that counted no crate). A `|` in a crate's name is escaped, so the
-figures stay under their headers. The last line gives the counter's
+run that counted no crate). A crate's name stays one cell, a `|` in it
+escaped and a tab written `\t`, so the figures stay under their
+headers. The last line gives the counter's
 exit status, so a check the block does not quote (the badge, a ratchet
 against the base) cannot fail behind lines that all read `ok`. The
 block comes on every run that reaches its end, whether the floor or

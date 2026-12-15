@@ -9164,7 +9164,7 @@ fn the_summary_quotes_the_figures_after_the_rest() {
             block.ends_with(&format!(
                 "- the counter exits {want}: {}\n::end-sandbox-summary::\n",
                 if want == 0 {
-                    "every check of this run passed"
+                    "every check it ran passed"
                 } else {
                     "a check failed, and its log names the check"
                 }
@@ -9303,6 +9303,27 @@ fn the_summary_keeps_each_ledger_table_s_header_and_row() {
             at += i + want.len();
         }
     }
+    // A crate whose name holds a tab (a `members` entry's `name`): the
+    // name stays one cell, its tab written `\t`, and the figures stay
+    // under their headers.
+    fs::write(
+        dir.join("verus/count.toml"),
+        "[crates]\nmembers = [{ name = \"a\\t99\", path = \"crates/a\" }]\n[ledger]\ndir = \"verus/ledger\"\n",
+    )
+    .expect("write");
+    let (got, out, err) = count(&dir, &["--summary"]);
+    assert_eq!(got, 0, "a tab in the name: {out:?}, {err:?}");
+    let block = summary_of(&out);
+    let rows: Vec<&str> = block.lines().filter(|l| l.starts_with("| a")).collect();
+    assert!(
+        rows.len() == 2 && rows.iter().all(|r| r.starts_with("| a\\t99 | 1 | ")),
+        "a tab in the name: {rows:?} in {block:?}"
+    );
+    fs::write(
+        dir.join("verus/count.toml"),
+        format!("{PLAIN}[ledger]\ndir = \"verus/ledger\"\n"),
+    )
+    .expect("write");
     // No crate at all: both tables are printed with no row, and the
     // summary keeps each header and says that it has none.
     fs::remove_dir_all(dir.join("crates/a")).expect("rm");

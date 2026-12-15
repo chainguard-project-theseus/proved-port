@@ -42,12 +42,19 @@ pub struct Summary {
     pub failed: bool,
 }
 
-/// A tab-separated row as a Markdown table row. A `|` in a cell (a crate
-/// directory's name may hold one) is escaped, so that it does not start
-/// a column of its own and shift the figures after it.
-fn md_row(cells: &str) -> String {
+/// A tab-separated row as a Markdown table row of `columns` cells. The
+/// first cell is the crate's name, which may hold a `|` (a directory's
+/// name) or a tab (a `members` entry's `name`), and the figures follow
+/// it: the cells beyond `columns` are the name's, so it is joined back
+/// with its tabs written `\t`, and a `|` is escaped. Neither shifts a
+/// figure out from under its header.
+fn md_row(cells: &str, columns: usize) -> String {
+    let cells: Vec<&str> = cells.split('\t').collect();
+    let name = cells.len().saturating_sub(columns.saturating_sub(1)).max(1);
+    let mut row = vec![cells[..name].join("\\t")];
+    row.extend(cells[name..].iter().map(|c| c.to_string()));
     let mut out = String::from("|");
-    for c in cells.split('\t') {
+    for c in row {
         out += &format!(" {} |", c.replace('|', "\\|"));
     }
     out
@@ -59,14 +66,15 @@ impl Summary {
     pub fn render(&self, arch: &str) -> String {
         let mut out = format!("::sandbox-summary::\n### Verus figures, {arch}\n\n");
         for t in &self.tables {
-            out += &md_row(&t.header);
+            let columns = t.header.split('\t').count();
+            out += &md_row(&t.header, columns);
             out += "\n|";
-            out += &" --- |".repeat(t.header.split('\t').count());
+            out += &" --- |".repeat(columns);
             out += "\n";
             if t.row.is_empty() {
                 out += "\n(no rows: the run counted no crate)\n\n";
             } else {
-                out += &md_row(&t.row);
+                out += &md_row(&t.row, columns);
                 out += "\n\n";
             }
         }
@@ -95,7 +103,7 @@ impl Summary {
         out += if self.failed {
             "- the counter exits 1: a check failed, and its log names the check\n"
         } else {
-            "- the counter exits 0: every check of this run passed\n"
+            "- the counter exits 0: every check it ran passed\n"
         };
         out += "::end-sandbox-summary::\n";
         out
@@ -145,7 +153,7 @@ mod tests {
    60.0%         60 of        100  a::f
    50.0%         50 of        100  a::g
 ```
-- the counter exits 0: every check of this run passed
+- the counter exits 0: every check it ran passed
 ::end-sandbox-summary::
 "
         );
@@ -197,6 +205,16 @@ mod tests {
         );
         // No shares: no empty code block.
         assert!(!r.contains("```"), "{r}");
+    }
+
+    #[test]
+    fn a_tab_in_a_crate_s_name_stays_in_its_column() {
+        let s = Summary {
+            tables: vec![table("crate\tverified\toutside", "a\t99\t1\t0")],
+            ..Summary::default()
+        };
+        let r = s.render("x86_64");
+        assert!(r.contains("\n| a\\t99 | 1 | 0 |\n"), "{r}");
     }
 
     #[test]
