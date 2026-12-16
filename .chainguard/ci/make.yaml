@@ -225,12 +225,13 @@ checks:
       pass checks, a survivor, a timeout, a check that ignores TERM, one
       that ends under its limit as the clock's second turns, one that
       another signal ends (also as it confirms a kill); stale and no-op
-      edits, a check that does not reach the prover; kills the
-      unmutated copy does not confirm (also where the KILL check uses
-      up a PASS check's state); symbolic and hard links a check makes
-      out of the copy, and untracked files; malformed lines, a mutant
-      its theorem does not name; a failing control run (also one that
-      fails only when run again, after every check ran once); --check,
+      edits, a check that does not reach the prover; Kani's own ends
+      and harness lines; kills the unmutated copy does not confirm
+      (also where the KILL check uses up a PASS check's state);
+      symbolic and hard links a check makes out of the copy, and
+      untracked files; malformed lines, a mutant its theorem lacks; a
+      failing control run (also one that fails only when run again,
+      after every check ran once, or on one job's copy); --check,
       --changed and renames, jobs, shards and usage, with BusyBox's
       tools.
     trigger: [presubmit, postsubmit]
