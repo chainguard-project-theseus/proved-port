@@ -17,9 +17,10 @@
 #   - the PROVED_PORT_VERSION and counter-version guards fail a target
 #     before it runs anything;
 #   - kani.sh runs with a stub cargo: crate selection, one harness,
-#     shards, jobs, a failure, the fail pattern, the version check, a
-#     selection with no harnesses with and without KANI_NONE, one name
-#     in several files;
+#     shards, jobs, a failure, the fail pattern (each harness's line
+#     once, after `Thread N: ` too), the version check, a selection
+#     with no harnesses with and without KANI_NONE, one name in several
+#     files;
 #   - headers.sh holds the kit's Verus files (kit/make/VERUS-FILES) and
 #     no other to the installed templates: it passes them as the port
 #     fills them, with or without a `# kit:` line, fails on drift, reads
@@ -1250,6 +1251,16 @@ grep -q 'warning: ignoring' "$tmp/out" || fail "kani.sh did not print the line w
 runs "the fail pattern, absent" "$la
 kani -p=alpha" KANI_CRATES=alpha STUB_SAY='VERIFICATION:- SUCCESSFUL' KANI_FAIL_PATTERN='warning: ignoring' sh "$k"
 grep -qx 'VERIFICATION:- SUCCESSFUL' "$tmp/out" || fail "kani.sh with a fail pattern did not print the result lines"
+# Under the fail pattern each harness's line is printed once, also after
+# `Thread N: ` (harnesses side by side) and on a failure, whose tail
+# leaves out the lines printed above it: mutants.sh counts them.
+runs "the fail pattern, a harness line after Thread N:" "$la
+kani -p=alpha" KANI_CRATES=alpha STUB_SAY='Thread 1: Checking harness kani::a_one...' KANI_FAIL_PATTERN='warning: ignoring' sh "$k"
+grep -qx 'Thread 1: Checking harness kani::a_one...' "$tmp/out" ||
+  { cat "$tmp/out" >&2; fail "kani.sh with a fail pattern did not print the harness line after Thread N:"; }
+refuses "on a failing crate under the fail pattern" 1 KANI_CRATES=alpha STUB_FAIL=alpha KANI_FAIL_PATTERN='warning: ignoring' sh "$k"
+n=$(grep -c '^Checking harness of alpha$' "$tmp/out" || true)
+[ "$n" -eq 1 ] || { cat "$tmp/out" >&2; fail "kani.sh, a failure under the fail pattern: got = the harness line $n times, want = once"; }
 
 kani KANI_CRATES="alpha beta" sh "$k" --list || fail "kani.sh --list failed"
 expect "kani.sh --list" "$(grep -v '^kani:' "$tmp/out")" "alpha kani::a_one src/lib.rs

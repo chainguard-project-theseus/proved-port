@@ -75,8 +75,10 @@
 #                      has it (challoc: `warning: ignoring`, CBMC leaving
 #                      a bool comparison unconstrained). With it set, each
 #                      call's output goes to target/kani/<crate>.log and
-#                      only the per-harness lines are printed, with the
-#                      log's tail on a failure.
+#                      only the per-harness lines are printed (each
+#                      harness's `Checking harness` line once, also after
+#                      `Thread N: `), with the log's tail, less those
+#                      lines, on a failure.
 #   KANI_MANIFEST      the workspace's Cargo.toml, for a port whose
 #                      workspace is not at its root (a uutils port:
 #                      crates/uutils/Cargo.toml): `--manifest-path` on
@@ -393,13 +395,19 @@ run() {
   log=$out/$(fname "$crate").log
   rc=0
   cargo kani "$@" > "$log" 2>&1 || rc=$?
-  grep -E '^(Checking harness|VERIFICATION:-|Verification Time|Complete -)' "$log" || true
+  # Each harness's line as Kani 0.68.0 prints it (harness_runner.rs:
+  # after `Thread N: ` when it runs harnesses side by side, `Autoharness:
+  # Checking function` for one it made), once: the tail of a failure
+  # leaves them out, so that a line printed twice means a harness
+  # checked twice (mutants.sh reads them).
+  banner='^(Thread [0-9]+: )?(Autoharness: )?Checking (harness|function) '
+  grep -E -e "$banner" -e '^(VERIFICATION:-|Verification Time|Complete -)' "$log" || true
   if grep -n -E -e "$pattern" "$log"; then
     echo "kani: $log has KANI_FAIL_PATTERN ($pattern), above" >&2
     rc=1
   fi
   if [ "$rc" -ne 0 ]; then
-    tail -n 200 "$log"
+    tail -n 200 "$log" | grep -v -E -e "$banner" || true
     status=1
   fi
 }
