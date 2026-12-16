@@ -61,7 +61,7 @@ where it reports drift.
   `MUTANTS_TIMEOUT` seconds (1800), with stdin from `/dev/null`, in a
   session of its own (setsid) that is sent TERM at the limit and KILL
   5 seconds later, and whose processes are all killed when the check
-  ends; after each control run and each check it puts the copy back as
+  ends (the watcher's too, at once); after each control run and each check it puts the copy back as
   the tree has it (hard links a check made and symbolic links first,
   so that nothing is written or deleted through a link a check made,
   then files and modes restored, files a check created deleted) and

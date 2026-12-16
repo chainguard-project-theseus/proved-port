@@ -38,7 +38,9 @@
 #     unmutated copy, run again before the KILL check that refused,
 #     a check that ignores TERM (it and its child are killed at the
 #     limit), a make check that a signal ends;
-#   - a check that ends under its limit while date moves is no timeout;
+#   - a check that ends under its limit while date moves is no timeout,
+#     and the runner waits for no watcher, also one that has not made
+#     its session yet;
 #     a check that replaces a tracked directory with a link out of the
 #     copy has nothing written through the link, one that replaces a
 #     tracked link out with a directory has nothing deleted below the
@@ -489,6 +491,21 @@ one SURV 1 'SURVIVED SURV/s1 by verus core a: it passed' 'SURV s1 SURVIVED' \
 	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 1 survived, 0 timeouts, 0 bad, in 1 lists"
 PATH=$path
 [ $(($(date +%s) - t0)) -lt 5 ] || fail "SURV under MUTANTS_TIMEOUT=5: the run waited for the watcher's limit"
+# A check that ends before its watcher has made its session (here a
+# setsid that waits 3 s before it runs the watcher): the watcher has no
+# group yet, and the runner still does not wait out its limit and the
+# 5 s after it (the mutant's run; the control's has no limit).
+mkdir "$tmp/slowsetsid"
+real_setsid=$(command -v setsid)
+# shellcheck disable=SC2016  # the stub's own script
+printf '#!/bin/sh\ncase "$*" in *late.*) sleep 3 ;; esac\nexec %s "$@"\n' "$real_setsid" > "$tmp/slowsetsid/setsid"
+chmod +x "$tmp/slowsetsid/setsid"
+t0=$(date +%s)
+PATH="$tmp/slowsetsid:$PATH"
+export MUTANTS_TIMEOUT=20
+one SURV 1 'SURVIVED SURV/s1 by verus core a: it passed' 'SURV s1 SURVIVED'
+PATH=$path
+[ $(($(date +%s) - t0)) -lt 15 ] || fail "SURV with a watcher that makes its session late: the run waited for the watcher's limit ($(($(date +%s) - t0)) s)"
 export MUTANTS_TIMEOUT=1
 one HANG 1 'TIMEOUT HANG/h1 by test core: no answer in 1 s' 'HANG h1 TIMEOUT'
 # The shell's report of a check a signal ended stays out of the output.

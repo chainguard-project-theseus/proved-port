@@ -252,8 +252,9 @@ else
 fi
 tmp=$(cd "$tmp" && pwd) || exit 2
 # stop: on the way out, the workers and the checks still running go
-# (each check is a process group of its own, which run records as
-# pgid.<ID> while it runs).
+# (each check and each watcher is a process group of its own, which run
+# records as pgid.<ID> while it runs; the process itself goes first, as
+# one that has not made its session yet has no group).
 pids=
 # shellcheck disable=SC2329  # called from the EXIT trap
 stop() {
@@ -261,7 +262,9 @@ stop() {
 	# shellcheck disable=SC2086  # the workers' process IDs
 	[ -z "$pids" ] || kill $pids 2> /dev/null
 	for _f in "$tmp"/pgid.*; do
-		[ ! -f "$_f" ] || kill -KILL "-${_f##*.}" 2> /dev/null
+		[ -f "$_f" ] || continue
+		kill -KILL "${_f##*.}" 2> /dev/null
+		kill -KILL "-${_f##*.}" 2> /dev/null
 	done
 	return 0
 }
@@ -734,6 +737,10 @@ run() {
 	[ ! -e "$tmp/late.$_p" ] || _late=1
 	kill -KILL "-$_p" 2> /dev/null
 	if [ -n "$_w" ]; then
+		# The watcher itself first: until it has made its session it has
+		# no group, and wait would wait out its limit. Once it is gone it
+		# starts nothing more, and its group's KILL takes what it started.
+		kill -KILL "$_w" 2> /dev/null
 		kill -KILL "-$_w" 2> /dev/null
 		wait "$_w" 2> /dev/null
 		rm -f "$tmp/pgid.$_w" "$tmp/late.$_p"
