@@ -138,7 +138,9 @@ where it reports drift.
   `--harness` alone runs. Any other non-empty value, `yes` with no
   `KANI_HARNESS`, and `yes` with a `--harness` in `KANI_FLAGS` or the
   arguments (`KANI_ARGS`), which would run another harness beside it,
-  exit 2. `proved-port.mk` exports it.
+  exit 2. `proved-port.mk` exports it. kani.sh no longer expands a
+  flag word as a file pattern (`set -f`), so that check reads the words
+  the run passes on, wherever it runs.
 - The counter's lockfile (`kit/count/Cargo.lock`) moves its crates to
   their latest compatible releases: hashbrown 0.17.1 to 0.17.2, itoa
   1.0.18 to 1.0.19, memchr 2.8.3 to 2.8.4, serde, serde_core and

@@ -95,7 +95,10 @@
 # Exit 0: every harness run verified, or KANI_NONE=yes and there are
 # none; 1: one did not, nothing ran, or KANI_NONE=yes and there are some;
 # 2: usage.
-set -eu
+# No word is a file pattern: the flags (KANI_FLAGS, KANI_CBMC_ARGS) split
+# into the words they are written as, the same in the KANI_EXACT check
+# as in the listing and the run, wherever the script runs.
+set -euf
 
 out=target/kani
 
@@ -143,7 +146,7 @@ esac
 # That harness alone: a --harness in the flags or the arguments would
 # run another one beside it.
 if [ "$exact" = yes ]; then
-  # The flags are split as run() splits them.
+  # The flags are split as run() splits them (no pattern: set -f).
   # shellcheck disable=SC2086
   for w in ${KANI_FLAGS:-} "$@"; do
     case "$w" in
