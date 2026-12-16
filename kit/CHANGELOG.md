@@ -34,6 +34,12 @@ where it reports drift.
   run that reaches its end, passed or failed, and changes no exit
   status; a run that stops earlier prints none. `make verus` and `make
   verus-count` pass it while `VERUS_SUMMARY` is non-empty, its default.
+- The counter's lockfile (`kit/count/Cargo.lock`) moves its crates to
+  their latest compatible releases: hashbrown 0.17.1 to 0.17.2, itoa
+  1.0.18 to 1.0.19, memchr 2.8.3 to 2.8.4, serde, serde_core and
+  serde_derive 1.0.229 to 1.0.230, serde_json 1.0.154 to 1.0.157, syn
+  3.0.9 to 3.0.10, toml 1.2.1 to 1.2.3 and toml_parser 1.1.5 to 1.1.7.
+  What the counter reports is unchanged.
 
 ### Porting notes
 
@@ -44,6 +50,7 @@ where it reports drift.
 2. Optional: a port whose verus check prints such a summary with a
    script of its own can drop that script and run `make verus` as the
    template's proofs step does.
+3. Nothing to change for the counter's lockfile moves.
 
 ## 0.4.13
 
