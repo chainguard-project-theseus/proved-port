@@ -1077,7 +1077,9 @@ if [ "$nidx" -gt 0 ]; then
 	else
 		# One control a copy, side by side as the workers run; each
 		# copy's lines wait until all have ended, a line that several
-		# print comes once, and a failure in any copy stops the run.
+		# print comes once, and a failure in any copy stops the run
+		# once every copy's control has ended (the others run on to
+		# their end, and their lines come first).
 		w=1
 		while [ "$w" -le "$jobs" ]; do
 			if [ -s "$tmp/index.$w" ]; then
