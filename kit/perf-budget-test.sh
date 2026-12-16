@@ -120,9 +120,9 @@ measure() {
   grep -E '^(paths|budget) ' "$tmp/out" >> "$table" || true
   n=$(grep -c '^budget ' "$table" || true)
   p=$(grep -c '^paths ' "$table" || true)
-  lines=$(grep -c '^budget ' "$tmp/head.txt")
-  [ "$n" -eq "$lines" ] && [ "$p" -eq "$lines" ] \
-    || { cat "$tmp/out" >&2; fail "$what: got = $n budget and $p paths lines, want = $lines of each"; }
+  heads=$(grep -c '^budget ' "$tmp/head.txt")
+  [ "$n" -eq "$heads" ] && [ "$p" -eq "$heads" ] \
+    || { cat "$tmp/out" >&2; fail "$what: got = $n budget and $p paths lines, want = $heads of each"; }
 }
 measure "one build" yes "$tmp/t.txt"
 echo "ok print measures a paths and a budget line for each budget line"
