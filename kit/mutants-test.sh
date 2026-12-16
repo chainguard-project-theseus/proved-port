@@ -33,8 +33,14 @@
 #     FILE that is a symbolic link (one that points out of the port:
 #     its target stays as it was) or that git does not track, a PASS of
 #     `;` and blanks alone, a KILL check that refuses the unmutated copy
-#     too (a PASS check left a file in CARGO_TARGET_DIR), a check that
-#     ignores TERM (it and its child are killed at the limit);
+#     too (a PASS check left a file in CARGO_TARGET_DIR, also one the
+#     KILL check uses up as it refuses), a PASS check that refuses the
+#     unmutated copy, run again before the KILL check that refused,
+#     a check that ignores TERM (it and its child are killed at the
+#     limit), a make check that a signal ends;
+#   - a check that ends under its limit while date moves is no timeout;
+#     a check that replaces a tracked directory with a link out of the
+#     copy has nothing written through the link;
 #   - an equivalent mutant with no PASS runs its list's KILL checks; a
 #     verus check with no MODULE verifies the whole crate;
 #   - FILE#N/M replaces the Nth occurrence; a file with no final newline
@@ -197,6 +203,12 @@ selfkill:
 swapdir:
 	test -f fixtures/input.txt
 	mv fixtures fixtures.gone && ln -s "$$SWAP_TO" fixtures
+pend:
+	mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/pending"
+consume:
+	if [ -e "$$CARGO_TARGET_DIR/pending" ]; then mv "$$CARGO_TARGET_DIR/pending" "$$CARGO_TARGET_DIR/consumed"; exit 1; fi
+markfail:
+	if grep -q MARKFAIL src/a.rs; then mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/prepared"; exit 1; fi
 EOF
 theorem() { # ID MUTANT...: a theorem file whose Mutants section names them
 	f=verus/theorems/$1.md
@@ -429,6 +441,10 @@ printf 'input\n' > fixtures/input.txt
 theorem SWAP sw1 sw2
 row SWAP sw1 src/a.rs 'fn one' 'fn one /* harmless */' 'make swapdir'
 row SWAP sw2 src/a.rs 'fn two' 'fn two /* harmless */' 'make swapdir'
+theorem CONSUME cs1
+row CONSUME cs1 src/a.rs 'fn one' 'fn one /* harmless */' 'make consume' 'make pend'
+theorem MARKFAIL mf1
+row MARKFAIL mf1 src/a.rs 'fn one' 'fn one /* MARKFAIL */' 'make markfail' 'make unprepared-target'
 commit two
 head=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
@@ -552,7 +568,16 @@ one ORDER 1 'SURVIVED ORDER/o1 by make unprepared: it passed'
 one ZERO 2 'mutants: test core nosuch runs no test on the unmutated copy (its filter matches none?)'
 # A file a PASS check leaves in CARGO_TARGET_DIR, outside the copy, makes
 # the KILL check refuse the unmutated copy too: no kill.
-one TSTATE 1 'BAD verus/mutants/TSTATE.tsv:1 TSTATE/ts1: make unprepared-target refused the mutant, and refuses the unmutated copy too, right after (state it keeps outside the copy?): (no error line)'
+one TSTATE 1 'BAD verus/mutants/TSTATE.tsv:1 TSTATE/ts1: make unprepared-target refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): (no error line)'
+# A KILL check that refuses the state a PASS check left, and uses it up:
+# the KILL check alone again would pass the unmutated copy, but the
+# confirmation runs the PASS check first, as the mutant ran, so it is no
+# kill either.
+one CONSUME 1 'BAD verus/mutants/CONSUME.tsv:1 CONSUME/cs1: make consume refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): (no error line)'
+# A KILL check that leaves state outside the copy as it refuses: the
+# PASS check run again before it refuses the unmutated copy, so the
+# kill is not confirmed.
+one MARKFAIL 1 'BAD verus/mutants/MARKFAIL.tsv:1 MARKFAIL/mf1: make markfail refused the mutant, but make unprepared-target, run again before it, refuses the unmutated copy (state a check keeps outside the copy?): (no error line)'
 # A check that points a tracked link elsewhere does not reach the next
 # mutant.
 one LINK 1 'SURVIVED LINK/lk1 by make relink: it passed' 'SURVIVED LINK/lk2 by make relink: it passed'

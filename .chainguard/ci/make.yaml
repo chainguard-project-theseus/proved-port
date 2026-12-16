@@ -227,7 +227,8 @@ checks:
       clock's second turns and one that another signal ends, stale and
       no-op edits, a check that
       does not reach the prover, a kill the unmutated copy does not
-      confirm, symbolic links (a directory a check replaces with a link
+      confirm (also where the KILL check uses up a PASS check's state),
+      symbolic links (a directory a check replaces with a link
       out of the copy among them) and untracked files, malformed lines, a
       mutant its theorem does not name, a failing control run, --check,
       --changed and renames, jobs, shards and usage, with BusyBox's

@@ -100,10 +100,12 @@
 # every file as it was, runs PASS and then KILL, each check under its
 # own MUTANTS_TIMEOUT seconds (default 1800; 0 for no limit) on a copy
 # made again for it. A KILL check that refuses the mutant runs once
-# more, at once, on the unmutated copy, where it must pass: a refusal it
-# would give anyway, from state it keeps outside the copy (in
-# CARGO_TARGET_DIR or elsewhere), is no kill. So a KILLED mutant costs
-# two runs of its check. After each run the copy is put back as it was:
+# more, at once, on the unmutated copy, after the mutant's PASS checks
+# run again there in their order, each on a copy put back for it, and
+# each must pass: a refusal the KILL check would give anyway, from state
+# it or a PASS check keeps outside the copy (in CARGO_TARGET_DIR or
+# elsewhere), is no kill. So a KILLED mutant runs each of its checks
+# twice. After each run the copy is put back as it was:
 # first each link the unmutated tree lacks, or that points elsewhere,
 # goes, and what the tree has at its path comes back, so that nothing is
 # written through a link out of the copy (a directory a check replaced
@@ -966,22 +968,45 @@ worker() {
 					0) out="SURVIVED${tab}SURVIVED $id/$mut by $kill: it passed" ;;
 					5) out="BAD${tab}BAD $where $id/$mut: $kill runs no test (its filter matches none?)" ;;
 					1)
-						# Confirmed on the unmutated copy, at once: a
-						# check that refuses it too refused what an
-						# earlier check left outside the copy (in
-						# CARGO_TARGET_DIR, say), not the mutant.
+						# Confirmed on the unmutated copy, at once, as
+						# the mutant ran: its PASS checks again, in
+						# their order, then the KILL check. A KILL check
+						# that refuses that copy too refused what a
+						# check left outside the copy (in
+						# CARGO_TARGET_DIR, say), not the mutant; one
+						# that passes there only because the refusal
+						# used up such state is caught by the PASS
+						# checks' run before it.
 						_why=$(first "$_c/state/log" "$kill")
-						if ! clean "$_c/tree" "$_c/state"; then
-							echo "FATAL${tab}cannot put back copy $_j to confirm the kill of $id/$mut" >> "$tmp/results.$_j"
-							return
+						if [ -n "$pass" ]; then
+							while IFS= read -r p; do
+								if ! clean "$_c/tree" "$_c/state"; then
+									echo "FATAL${tab}cannot put back copy $_j to confirm the kill of $id/$mut" >> "$tmp/results.$_j"
+									return
+								fi
+								_tmo=$tmo run "$_c/tree" "$p" "$_c/state/log2"
+								case $? in
+								0) ;;
+								4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p gave no answer in $tmo s: the kill is not confirmed" ;;
+								5) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p ran no test: the kill is not confirmed" ;;
+								*) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, but $p, run again before it, refuses the unmutated copy (state a check keeps outside the copy?): $(first "$_c/state/log2" "$p")" ;;
+								esac
+								[ -z "$out" ] || break
+							done < "$_c/state/passes"
 						fi
-						_tmo=$tmo run "$_c/tree" "$kill" "$_c/state/log2"
-						case $? in
-						0) out="KILLED${tab}KILLED $id/$mut by $kill: $_why" ;;
-						4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then gave no answer in $tmo s on the unmutated copy: the kill is not confirmed" ;;
-						5) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then ran no test on the unmutated copy: the kill is not confirmed" ;;
-						*) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, and refuses the unmutated copy too, right after (state it keeps outside the copy?): $(first "$_c/state/log2" "$kill")" ;;
-						esac
+						if [ -z "$out" ]; then
+							if ! clean "$_c/tree" "$_c/state"; then
+								echo "FATAL${tab}cannot put back copy $_j to confirm the kill of $id/$mut" >> "$tmp/results.$_j"
+								return
+							fi
+							_tmo=$tmo run "$_c/tree" "$kill" "$_c/state/log2"
+							case $? in
+							0) out="KILLED${tab}KILLED $id/$mut by $kill: $_why" ;;
+							4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then gave no answer in $tmo s on the unmutated copy: the kill is not confirmed" ;;
+							5) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then ran no test on the unmutated copy: the kill is not confirmed" ;;
+							*) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): $(first "$_c/state/log2" "$kill")" ;;
+							esac
+						fi
 						;;
 					3)
 						case $kill in
