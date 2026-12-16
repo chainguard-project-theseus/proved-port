@@ -67,8 +67,11 @@ where it reports drift.
   running the same check again on the unmutated copy right after: a
   check that refuses that copy too (state it keeps outside the copy,
   such as a shared `CARGO_TARGET_DIR`) makes the mutant BAD, not
-  KILLED, so each killed mutant costs one more run. It needs git,
-  setsid and a `timeout` that takes `-k`. It prints `KILLED`, `SURVIVED`,
+  KILLED, so each killed mutant costs one more run. A check is a
+  timeout when it ends after its limit has passed, which a watcher
+  process measures with `sleep`, and only then; a check that another
+  signal ends (the out-of-memory killer's) is no kill. It needs git and
+  setsid. It prints `KILLED`, `SURVIVED`,
   `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
   mutant and outcome, and a summary naming the commit and tree, and
   exits 0 only when every mutant is killed by its KILL or equivalent.

@@ -111,9 +111,10 @@
 # copy once for each check.
 # Each copy has its own CARGO_TARGET_DIR, outside its tree. Every check
 # reads its stdin from /dev/null and runs in a session of its own
-# (setsid): at its limit it gets TERM, and KILL 5 seconds later, and a
-# check that ends at its limit is a timeout; whatever it started and
-# left running is killed when it ends.
+# (setsid): at its limit, which a watcher's sleep measures, it gets TERM,
+# and KILL 5 seconds later. A check is a timeout when it ends after its
+# limit has passed, and only then; whatever it started and left running
+# is killed when it ends.
 #
 # Each mutant prints one line:
 #
@@ -232,10 +233,6 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "mutants: not in a gi
 [ "$(cd "$top" && pwd -P)" = "$(pwd -P)" ] || { echo "mutants: run it from the port's root ($top)" >&2; exit 2; }
 if [ -z "$check" ]; then
 	command -v setsid >/dev/null 2>&1 || { echo "mutants: no setsid on PATH (each check runs in a session of its own)" >&2; exit 2; }
-	if [ "$tmo" -gt 0 ]; then
-		timeout -k 1 1 true > /dev/null 2>&1 ||
-			{ echo "mutants: no timeout on PATH that takes -k (MUTANTS_TIMEOUT=0 runs without a limit)" >&2; exit 2; }
-	fi
 fi
 
 tab=$(printf '\t')
@@ -667,14 +664,18 @@ fi
 # --- checks -----------------------------------------------------------------
 # run DIR CHECK LOG: runs CHECK in DIR, its output to LOG, its stdin
 # /dev/null (a check that reads stdin would eat the loop's list). 0 it
-# passed, 1 it refused in its kind's way, 3 it failed otherwise, 4 it
-# timed out, 5 a test check passed with no test run (cargo's filter
-# matched none: no test checked anything). The check runs in a session
-# of its own (setsid), so its process group is its process ID: TERM at
-# the limit, KILL 5 seconds on (timeout -k), and after it ends, KILL to
-# whatever of the group is left. A check that ends at its limit or after
-# it timed out, whatever its status: BusyBox's timeout leaves the
-# check's own status, which a check that catches TERM chooses.
+# passed, 1 it refused in its kind's way, 3 it failed otherwise (a
+# signal that was not the limit's ended it, say), 4 it timed out, 5 a
+# test check passed with no test run (cargo's filter matched none: no
+# test checked anything). The check runs in a session of its own
+# (setsid), so its process group is its process ID, and after it ends
+# whatever of the group is left gets KILL. With a limit (_tmo seconds),
+# a watcher in a session of its own sleeps that long, writes the marker
+# late.<pid>, then sends the group TERM, and KILL 5 seconds on. The
+# check timed out when the marker is there as it ends, whatever its
+# status (a check that catches TERM chooses it): the watcher writes it
+# only once the limit has passed, so a check that ends before it, by
+# any clock, is no timeout. The watcher is killed then.
 run() {
 	_d=$1 _log=$3
 	set -f
@@ -682,29 +683,26 @@ run() {
 	set -- $2
 	_kind=$1
 	shift
-	_to=
-	[ "${_tmo:-0}" -gt 0 ] && _to="timeout -k 5 $_tmo"
-	_t0=$(date +%s)
 	case $_kind in
 	verus)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec setsid $_to cargo verus focus --locked -p "$1" ${VERUS_CARGO_FLAGS:-} -- ${2:+--verify-only-module "$2"} ${VERUS_THREADS:+--num-threads "$VERUS_THREADS"} ${VERUS_FLAGS:-}) < /dev/null > "$_log" 2>&1 &
+		(cd "$_d" && exec setsid cargo verus focus --locked -p "$1" ${VERUS_CARGO_FLAGS:-} -- ${2:+--verify-only-module "$2"} ${VERUS_THREADS:+--num-threads "$VERUS_THREADS"} ${VERUS_FLAGS:-}) < /dev/null > "$_log" 2>&1 &
 		;;
 	kani)
 		# shellcheck disable=SC2086
-		(cd "$_d" && KANI_CRATES=$1 KANI_HARNESS=$2 KANI_EXACT=yes KANI_ONLY='' KANI_EXCLUDE='' KANI_SHARD='' KANI_SHARDS='' KANI_NONE='' KANI_JOBS='' exec setsid $_to sh "$here/kani.sh" ${KANI_ARGS:-}) < /dev/null > "$_log" 2>&1 &
+		(cd "$_d" && KANI_CRATES=$1 KANI_HARNESS=$2 KANI_EXACT=yes KANI_ONLY='' KANI_EXCLUDE='' KANI_SHARD='' KANI_SHARDS='' KANI_NONE='' KANI_JOBS='' exec setsid sh "$here/kani.sh" ${KANI_ARGS:-}) < /dev/null > "$_log" 2>&1 &
 		;;
 	test)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec setsid $_to cargo test --locked -p "$1" ${MUTANTS_CARGO_FLAGS:-} -- ${2:+"$2"}) < /dev/null > "$_log" 2>&1 &
+		(cd "$_d" && exec setsid cargo test --locked -p "$1" ${MUTANTS_CARGO_FLAGS:-} -- ${2:+"$2"}) < /dev/null > "$_log" 2>&1 &
 		;;
 	build)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec setsid $_to cargo check --locked -p "$1" --all-targets ${MUTANTS_CARGO_FLAGS:-}) < /dev/null > "$_log" 2>&1 &
+		(cd "$_d" && exec setsid cargo check --locked -p "$1" --all-targets ${MUTANTS_CARGO_FLAGS:-}) < /dev/null > "$_log" 2>&1 &
 		;;
 	make)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec setsid $_to make "$1") < /dev/null > "$_log" 2>&1 &
+		(cd "$_d" && exec setsid make "$1") < /dev/null > "$_log" 2>&1 &
 		;;
 	*)
 		set +f
@@ -713,20 +711,39 @@ run() {
 	esac
 	_p=$!
 	: > "$tmp/pgid.$_p"
-	# The shell reports a child that a signal ended (BusyBox's timeout
-	# runs the check in place, so TERM or KILL ends the check itself)
-	# with a line such as "Terminated" on its stderr: not in the output.
+	_w=
+	if [ "${_tmo:-0}" -gt 0 ]; then
+		# shellcheck disable=SC2016  # the watcher's own script
+		(exec setsid sh -c 'sleep "$1"; : > "$2"; kill -TERM "-$3" 2> /dev/null; sleep 5; kill -KILL "-$3" 2> /dev/null' sh "$_tmo" "$tmp/late.$_p" "$_p") < /dev/null > /dev/null 2>&1 &
+		_w=$!
+		: > "$tmp/pgid.$_w"
+	fi
+	# The shell reports a child that a signal ended with a line such as
+	# "Terminated" on its stderr: not in the output.
 	wait "$_p" 2> /dev/null
 	_rc=$?
+	_late=
+	[ ! -e "$tmp/late.$_p" ] || _late=1
 	kill -KILL "-$_p" 2> /dev/null
+	if [ -n "$_w" ]; then
+		kill -KILL "-$_w" 2> /dev/null
+		wait "$_w" 2> /dev/null
+		rm -f "$tmp/pgid.$_w" "$tmp/late.$_p"
+	fi
 	rm -f "$tmp/pgid.$_p"
 	set +f
-	[ -z "$_to" ] || [ $(($(date +%s) - _t0)) -lt "$_tmo" ] || return 4
+	[ -z "$_late" ] || return 4
 	if [ "$_rc" -eq 0 ]; then
 		[ "$_kind" != test ] || grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$_log" || return 5
 		return 0
 	fi
-	[ -n "$_to" ] && case $_rc in 124 | 137 | 143) return 4 ;; esac
+	# A signal that was not the limit's (the out-of-memory killer's, say)
+	# ended it: no refusal, whatever the kind, and the reason goes last
+	# in its log, where first finds it.
+	if [ "$_rc" -gt 128 ]; then
+		echo "error: mutants: a signal ended the check (status $_rc), not its limit" >> "$_log"
+		return 3
+	fi
 	# The kind's own line, at the start of a line: a compiler error that
 	# quotes it (compile_error!) is no kill.
 	case $_kind in

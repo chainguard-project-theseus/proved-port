@@ -222,8 +222,10 @@ checks:
       with a stub cargo and a stub kani.sh, each output spelled out:
       mutants killed by verus, kani, test, build and make checks,
       several edits, escapes and the Nth of M occurrences, an
-      equivalent mutant and its pass checks, a survivor, a timeout and
-      a check that ignores TERM, stale and no-op edits, a check that
+      equivalent mutant and its pass checks, a survivor, a timeout, a
+      check that ignores TERM, one that ends under its limit while the
+      clock's second turns and one that another signal ends, stale and
+      no-op edits, a check that
       does not reach the prover, a kill the unmutated copy does not
       confirm, symbolic links and untracked files, malformed lines, a
       mutant its theorem does not name, a failing control run, --check,

@@ -58,7 +58,7 @@
 #     the mutants between them (shard 0 prints the split);
 #   - usage and settings errors exit 2.
 # No Verus, Kani or cargo runs. Run it from the repository root; it needs
-# git, setsid and a timeout that takes -k.
+# git and setsid.
 set -eu
 
 src=$(pwd)/kit/make/mutants.sh
@@ -192,6 +192,8 @@ unprepared-target:
 relink:
 	[ "$$(readlink data/lnk)" = c.txt ]
 	ln -sfn ../Makefile data/lnk
+selfkill:
+	! grep -q SELFKILL src/a.rs || kill -KILL $$PPID
 EOF
 theorem() { # ID MUTANT...: a theorem file whose Mutants section names them
 	f=verus/theorems/$1.md
@@ -417,12 +419,31 @@ theorem EQSEP es1
 row EQSEP es1 src/a.rs 'let x' 'let _x' 'equivalent: nothing reads it' ' ; '
 theorem STUBBORN sb1
 row STUBBORN sb1 src/a.rs '    1' '    1 // STUBBORN' 'test core'
+theorem SIGNAL sg1
+row SIGNAL sg1 src/a.rs 'fn one' 'fn one /* SELFKILL */' 'make selfkill'
 commit two
 head=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
 
 one SURV 1 'SURVIVED SURV/s1 by verus core a: it passed' 'SURV s1 SURVIVED' \
 	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 1 survived, 0 timeouts, 0 bad, in 1 lists"
+# A check that ends under its limit is no timeout, whatever a clock says
+# meanwhile: here date moves 100 s at each call, so a runner that timed
+# the check by date, in whole seconds, would call it one (a check from
+# 100.9 s to 101.1 s under MUTANTS_TIMEOUT=1 did). The runner does not
+# wait for the watcher's limit either.
+mkdir "$tmp/clock"
+# shellcheck disable=SC2016  # the stub's own script
+printf '#!/bin/sh\nn=$(cat "%s/clock/n" 2> /dev/null || echo 100)\necho $((n + 100)) > "%s/clock/n"\necho "$n"\n' "$tmp" "$tmp" > "$tmp/clock/date"
+chmod +x "$tmp/clock/date"
+t0=$(date +%s)
+path=$PATH
+PATH="$tmp/clock:$PATH"
+export MUTANTS_TIMEOUT=5
+one SURV 1 'SURVIVED SURV/s1 by verus core a: it passed' 'SURV s1 SURVIVED' \
+	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 1 survived, 0 timeouts, 0 bad, in 1 lists"
+PATH=$path
+[ $(($(date +%s) - t0)) -lt 5 ] || fail "SURV under MUTANTS_TIMEOUT=5: the run waited for the watcher's limit"
 export MUTANTS_TIMEOUT=1
 one HANG 1 'TIMEOUT HANG/h1 by test core: no answer in 1 s' 'HANG h1 TIMEOUT'
 # The shell's report of a check a signal ended stays out of the output.
@@ -439,6 +460,9 @@ while kill -0 "$sp" 2> /dev/null && [ "$(cut -d ' ' -f 3 "/proc/$sp/stat" 2> /de
 	sleep 0.1
 done
 unset MUTANTS_TIMEOUT
+# A make check that a signal ends (KILL, here sent to make by its
+# recipe) is no kill: make refuses in its kind's way by any other status.
+one SIGNAL 1 'BAD verus/mutants/SIGNAL.tsv:1 SIGNAL/sg1: make selfkill fails before it checks anything (the mutant does not build? the kind build counts that): error: mutants: a signal ended the check (status 137), not its limit'
 one STALE 1 'BAD verus/mutants/STALE.tsv:1 STALE/st1: (verus/mutants/STALE.tsv:1) FROM occurs 0 times in src/a.rs, want once: not there' \
 	'BAD verus/mutants/STALE.tsv:2 STALE/st2: (verus/mutants/STALE.tsv:2) FROM occurs 2 times in src/a.rs, want once: 2;' \
 	'BAD verus/mutants/STALE.tsv:3 STALE/st3: (verus/mutants/STALE.tsv:3) FROM occurs 2 times in src/a.rs, want 3: 2;' \
