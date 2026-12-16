@@ -73,6 +73,9 @@
 #                     summary that names the commit; MUTANTS_BASE=<rev>,
 #                     else VERUS_BASE=<rev> (not none), runs only the
 #                     lists a change since it touches.
+#   verus-mutants-all mutants.sh over every list, whatever MUTANTS_BASE,
+#                     VERUS_BASE or MUTANTS_ARGS select (the requested
+#                     check mutants-all, in shards).
 #   verus-mutants-check
 #                     mutants.sh --check: the lists' form, and that each
 #                     edit still applies to the tree; no cargo runs.
@@ -372,6 +375,10 @@ export KANI_CRATES KANI_FLAGS KANI_LIST_FLAGS KANI_JOBS KANI_FORMAT KANI_CBMC_AR
 # VERUS_BASE, as the verus check does: kit-calls lets a call check set
 # VERUS_BASE to that base, and no MUTANTS_ variable.
 # MUTANTS_ARGS go to mutants.sh after the options (list files to run).
+# verus-mutants-all runs every list, and takes neither MUTANTS_BASE,
+# VERUS_BASE nor MUTANTS_ARGS, from the command line or the Makefile:
+# a port's Makefile that sets MUTANTS_BASE = HEAD would have every shard
+# of a run over every list run the lists changed since HEAD.
 # The verus checks of a mutant take VERUS_CARGO_FLAGS, VERUS_FLAGS and
 # VERUS_THREADS as `make verus` does, and name only VERUS_CRATES when it
 # is set; its kani checks take the KANI_ settings and KANI_ARGS above.
@@ -391,7 +398,7 @@ mutants_env = VERUS_CRATES='$(strip $(VERUS_CRATES))' VERUS_CARGO_FLAGS='$(strip
   VERUS_FLAGS='$(strip $(VERUS_FLAGS))' VERUS_THREADS='$(strip $(VERUS_THREADS))' \
   KANI_ARGS='$(strip $(KANI_ARGS))' $(kani_env)
 
-.PHONY: verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify
+.PHONY: verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-all verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify
 
 verus: ## the Verus proofs, then the coverage floor and rlimit headroom (VERUS_BASE=<rev> or none)
 	$(verus_proofs_recipe)
@@ -445,6 +452,10 @@ kani-regular: ## every Kani harness one at a time in regular format with CBMC's 
 verus-mutants: ## the proof mutants: each must be refused as its theorem says (mutants.sh; MUTANTS_BASE or VERUS_BASE=<rev> for the changed lists)
 	$(proved_port_version_check)
 	$(mutants_env)sh $(PROVED_PORT_MAKE)mutants.sh $(if $(mutants_base),--changed $(mutants_base)) $(MUTANTS_ARGS)
+
+verus-mutants-all: ## every proof mutant list, whatever MUTANTS_BASE, VERUS_BASE or MUTANTS_ARGS select (mutants.sh)
+	$(proved_port_version_check)
+	$(mutants_env)sh $(PROVED_PORT_MAKE)mutants.sh
 
 verus-mutants-check: ## the proof mutants' lists still apply to the tree, with no cargo run (mutants.sh --check)
 	$(proved_port_version_check)
@@ -850,7 +861,7 @@ kit-calls: ## the port's checks call the kit's targets and run no in-tree copy i
 # NAME.c a built-in rule would build it from.
 VERIFY_TARGETS ?= verus kani
 # The kit's targets, .PHONY above (verify aside).
-proved_port_phony = verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls
+proved_port_phony = verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-all verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls
 verify_targets_on_disk = $(wildcard $(filter-out $(proved_port_phony),$(VERIFY_TARGETS)))
 verify_targets_empty = VERIFY_TARGETS is empty: the port's Makefile lists the targets its checks verify with (by default verus kani)
 verify_targets_self = VERIFY_TARGETS names verify, which would run itself without end

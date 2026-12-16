@@ -451,6 +451,21 @@ expect "make -n verus-mutants, MUTANTS_BASE over VERUS_BASE" \
 expect "make -n verus-mutants takes VERUS_CARGO_FLAGS' --manifest-path for kani checks" \
   "$(shows verus-mutants VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml')" \
   "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' KANI_MANIFEST='crates/uutils/Cargo.toml' sh $home/make/mutants.sh"
+# verus-mutants-all runs every list: neither a base nor a list narrows
+# it, from the command line or from the port's Makefile, where
+# verus-mutants takes both.
+expect "make -n verus-mutants-all" "$(shows verus-mutants-all)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
+expect "make -n verus-mutants-all, a base, VERUS_BASE and a list" \
+  "$(shows verus-mutants-all MUTANTS_BASE=origin/main VERUS_BASE=0123abc MUTANTS_ARGS=verus/mutants/T1.tsv VERUS_THREADS=8)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='8' KANI_ARGS='' sh $home/make/mutants.sh"
+cp "$port/Makefile" "$tmp/Makefile.mutants"
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_BASE = HEAD' 'VERUS_BASE = 0123abc' 'MUTANTS_ARGS = verus/mutants/T1.tsv' "$pin" > "$port/Makefile"
+expect "make -n verus-mutants, a base and a list in the port's Makefile" "$(shows verus-mutants)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh --changed HEAD verus/mutants/T1.tsv"
+expect "make -n verus-mutants-all, a base and a list in the port's Makefile" "$(shows verus-mutants-all)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
+cp "$tmp/Makefile.mutants" "$port/Makefile"
 expect "make -n verus-mutants-check" "$(shows verus-mutants-check)" "sh $home/make/mutants.sh --check"
 expect "make -n verus-mutants-check, a list" "$(shows verus-mutants-check MUTANTS_ARGS=verus/mutants/T1.tsv)" \
   "sh $home/make/mutants.sh --check verus/mutants/T1.tsv"
@@ -883,7 +898,7 @@ rmdir "$port/verus/make" "$port/verus/count"
 # A pin KIT does not record, or none, fails every kit target before it
 # runs anything; another counter first on PATH fails verus and
 # verus-count, the targets that run it.
-for t in verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify; do
+for t in verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-all verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify; do
   for p in "PROVED_PORT_VERSION=0.0.0-other" "PROVED_PORT_VERSION="; do
     case $p in
       *=) msg="PROVED_PORT_VERSION is not set" ;;

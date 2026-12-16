@@ -14,13 +14,13 @@ import (
 )
 
 // requestedReasons are all that checkCall may say against the requested
-// mutants-all, held as a call check of verus-mutants: it runs on request
-// only, so on neither presubmit nor postsubmit, and its foreach sets the
-// shard variables, which no call line may allow. Every other rule of a
-// call check holds: the kit's package, no services, no field this tool
-// does not read, no other variable but VERUS_THREADS to the guest's
-// CPUs, and make verus-mutants as a step read with certainty, with no
-// other step before it.
+// mutants-all, held as a call check of verus-mutants-all: it runs on
+// request only, so on neither presubmit nor postsubmit, and its foreach
+// sets the shard variables, which no call line may allow. Every other
+// rule of a call check holds: the kit's package, no services, no field
+// this tool does not read, no other variable but VERUS_THREADS to the
+// guest's CPUs, and make verus-mutants-all as a step read with
+// certainty, with no other step before it.
 var requestedReasons = []string{
 	"its foreach vars: sets MUTANTS_SHARD, which the call line does not allow (`with MUTANTS_SHARD`)",
 	"its foreach vars: sets MUTANTS_SHARDS, which the call line does not allow (`with MUTANTS_SHARDS`)",
@@ -70,7 +70,8 @@ func shardsCover(each foreach) error {
 // (kit/kit-calls-test.sh writes it with --update, and runs this test
 // over its own chainctl's output, KIT_CALLS_REQUESTED). The test asks:
 //   - mutants-all runs only on request, and checkCall says nothing
-//     against it as a call check of verus-mutants but requestedReasons;
+//     against it as a call check of verus-mutants-all but
+//     requestedReasons;
 //   - its shards cover every mutant once (shardsCover);
 //   - the fixture's checks are the template's (testdata/templates.json)
 //     and mutants-all, and the template's rules file still holds over
@@ -103,10 +104,10 @@ func TestRequestedMutantsAll(t *testing.T) {
 	if !cond.Requested || len(cond.Changed) > 0 {
 		t.Errorf("mutants-all's when is %+v, want requested only", cond)
 	}
-	got := checkCall(w, rule{kind: "call", check: "mutants-all", targets: []string{"verus-mutants"}})
+	got := checkCall(w, rule{kind: "call", check: "mutants-all", targets: []string{"verus-mutants-all"}})
 	sort.Strings(got)
 	if !reflect.DeepEqual(got, requestedReasons) {
-		t.Errorf("checkCall against mutants-all as a call check of verus-mutants:\n got %q\nwant %q", got, requestedReasons)
+		t.Errorf("checkCall against mutants-all as a call check of verus-mutants-all:\n got %q\nwant %q", got, requestedReasons)
 	}
 	if err := shardsCover(each); err != nil {
 		t.Errorf("mutants-all's shards: %v", err)

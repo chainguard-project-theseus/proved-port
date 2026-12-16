@@ -22,8 +22,9 @@
 # why below. The same holds for mutants: the tool refuses every
 # MUTANTS_ variable, so a port that splits mutants between instances (a
 # foreach of MUTANTS_SHARD, as mutants.yaml's header describes) deletes
-# its line. A check that runs only on request (mutants-all, from the
-# kit's .chainguard/requested/mutants-all.yaml) gets no call line.
+# its line. A check that runs only on request (mutants-all, which runs
+# make verus-mutants-all, from the kit's
+# .chainguard/requested/mutants-all.yaml) gets no call line.
 #
 # The lines below are the template's checks. A port adds a call line for
 # each check of its own that runs a kit target (verus-amd64, if it
