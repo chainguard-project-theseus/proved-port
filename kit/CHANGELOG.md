@@ -17,6 +17,23 @@ where it reports drift.
 
 ### Changes
 
+- The counter's `--summary` (#287) ends its output with the figures a
+  proof pull request quotes, as Markdown between a `::sandbox-summary::`
+  line and an `::end-sandbox-summary::` line, which Chainguard Checks
+  shows as the check's summary on the pull request. Under a heading
+  that names the machine's architecture it holds the header row and the
+  `shipped` row of each table the run printed (with `[ledger]`, each
+  table under its own header; one crate's row where a `[ledger]` table
+  has no `shipped` row), each coverage floor line, and the rlimit
+  headroom line with `max-share` and the three largest shares. A part
+  the run did not check, or a table with no row, is named, and the last
+  line gives the counter's exit status. What it quotes stays on its line
+  and in its cell: a control character (a tab, a line break, in a
+  crate's name or in `[floor] path`) is written as its escape (`\t`,
+  `\n`), and in a table a `\` or `|` is escaped too. It comes on every
+  run that reaches its end, passed or failed, and changes no exit
+  status; a run that stops earlier prints none. `make verus` and `make
+  verus-count` pass it while `VERUS_SUMMARY` is non-empty, its default.
 - Proof mutants run from a list in the port's tree (#284). The package
   installs `make/mutants.sh`, and `proved-port.mk` has `make
   verus-mutants` and `make verus-mutants-check`. A theorem's mutants
@@ -68,8 +85,14 @@ where it reports drift.
 
 ### Porting notes
 
-1. Nothing to change: a port with no `verus/mutants/` runs as before.
-2. To run proof mutants in CI, copy
+1. Nothing to change. The verus checks show the summary once the pin
+   moves; the proofs step of `verus.yaml` and its header stay as they
+   are. A port that wants no summary sets `VERUS_SUMMARY =` in its
+   Makefile. A port with no `verus/mutants/` runs as before.
+2. Optional: a port whose verus check prints such a summary with a
+   script of its own can drop that script and run `make verus` as the
+   template's proofs step does.
+3. To run proof mutants in CI, copy
    `/usr/share/proved-port/templates/.chainguard/ci/mutants.yaml` to
    `.chainguard/ci/mutants.yaml`, with `{VERUS_RELEASE}`,
    `{KANI_RELEASE}` and `{KIT_VERSION}` as verus.yaml has them (no Kani
@@ -80,7 +103,7 @@ where it reports drift.
    sessions' environment if they are not there already. Once added,
    `mutants` and `mutants-check` stay: Checks refuses a change that
    deselects a check.
-3. Then write each theorem's mutants as `verus/mutants/<ID>.tsv` (the
+4. Then write each theorem's mutants as `verus/mutants/<ID>.tsv` (the
    header of `/usr/share/proved-port/make/mutants.sh` gives the form)
    and run `make verus-mutants-check`: every mutant must appear as a
    word in the theorem's `## Mutants` section. A port's own mutant

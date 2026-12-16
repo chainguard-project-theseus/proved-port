@@ -116,7 +116,11 @@ issue or PR.
   is allowed and what it says. Read them before a change that moves a
   share or an rlimit. Never ask a maintainer to lower the floor.
 - **Shared coverage lines.** A proof PR keeps its figures in its
-  theorem's `verus/theorems/<ID>.md` and its PR body. It does not edit
+  theorem's `verus/theorems/<ID>.md` and its PR body. It may copy them
+  from the `verus` check's summary on the pull request (the counter's
+  `shipped` row, the coverage floor lines, `max-share` and the three
+  largest rlimit shares), naming the check and the commit it ran on,
+  rather than from a `make verus` run of its own. It does not edit
   the lines every coverage change would touch: it raises no verus/FLOOR
   figure, and it edits no coverage figure or row in the README (the
   badge included), `verus/README.md` or the design and handoff docs.

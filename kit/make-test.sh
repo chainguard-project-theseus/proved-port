@@ -106,7 +106,7 @@ expect "make -n verus, the template's verus check" \
 mkdir -p target/
 cargo clean --locked -p alpha -p beta --target-dir target/verus-partial
 cargo verus focus --locked -p alpha -p beta -j 1 -- --time-expanded --output-json --num-threads 16 > target/verus-stats.json
-verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --base-rev abc123 ."
+verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --summary --base-rev abc123 ."
 
 # No base fails verus and verus-count before any command, with no SKIP:
 # a check that loses its base must not pass.
@@ -153,7 +153,7 @@ expect "make -n verus VERUS_BASE=none, a local run (--no-base)" \
 mkdir -p target/
 cargo clean --locked -p alpha -p beta --target-dir target/verus-partial
 cargo verus focus --locked -p alpha -p beta -j 1 -- --time-expanded --output-json > target/verus-stats.json
-verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --no-base ."
+verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --summary --no-base ."
 
 expect "make -n verus, the Expat port (--features verus)" \
   "$(shows verus VERUS_CRATES=xmlport VERUS_CARGO_FLAGS='--features verus' VERUS_THREADS=4 VERUS_BASE=HEAD^)" \
@@ -161,7 +161,7 @@ expect "make -n verus, the Expat port (--features verus)" \
 mkdir -p target/
 cargo clean --locked -p xmlport --target-dir target/verus-partial
 cargo verus focus --locked -p xmlport --features verus -j 1 -- --time-expanded --output-json --num-threads 4 > target/verus-stats.json
-verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --base-rev HEAD^ ."
+verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --summary --base-rev HEAD^ ."
 
 expect "make -n verus, another name (verus/SHARES)" \
   "$(shows verus VERUS_CRATES=zlib-core VERUS_FLOOR=verus/SHARES VERUS_BASE=main)" \
@@ -169,7 +169,7 @@ expect "make -n verus, another name (verus/SHARES)" \
 mkdir -p target/
 cargo clean --locked -p zlib-core --target-dir target/verus-partial
 cargo verus focus --locked -p zlib-core -j 1 -- --time-expanded --output-json > target/verus-stats.json
-verus-count --floor verus/SHARES --rlimit target/verus-stats.json --base-rev main ."
+verus-count --floor verus/SHARES --rlimit target/verus-stats.json --summary --base-rev main ."
 
 # With VERUS_CRATES and VERUS_CLEAN empty, the clean takes the packages
 # cargo selects with no -p, the workspace's default members, from cargo
@@ -183,7 +183,14 @@ expect "make -n verus, challoc (verify, no RLIMIT yet)" \
 mkdir -p target/
 $members_clean --target-dir target
 cargo verus verify --locked -j 1 -- --time-expanded --output-json > target/verus-stats.json
-verus-count --floor verus/FLOOR --base-rev main ."
+verus-count --floor verus/FLOOR --summary --base-rev main ."
+
+# VERUS_SUMMARY, non-empty by default, passes --summary (the figures as
+# the check's summary); empty leaves it out, and the rest of the line as
+# it was.
+expect "make -n verus-count VERUS_SUMMARY= leaves --summary out" \
+  "$(shows verus-count VERUS_BASE=abc123 VERUS_SUMMARY=)" \
+  "verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --base-rev abc123 ."
 
 expect "make -n verus-proofs, challoc's second quantum" \
   "$(shows verus-proofs VERUS_MODE=verify VERUS_CRATES= VERUS_CARGO_FLAGS='--no-default-features --features quantum8' VERUS_STATS=target/q8/stats.json)" \
@@ -357,7 +364,7 @@ printf '#!/bin/sh\necho "cargo $*" >> "%s"\n[ "$1" != verus ] || echo "{}"\n' \
 PATH="$tmp/failbin:$PATH" make -s -C "$port" CARGO_TARGET_DIR= VERUS_BASE=none VERUS_COUNT="$tmp/failbin/verus-count" verus > /dev/null 2>&1 ||
   fail "make verus with passing proofs and a passing counter: got = failure, want = success"
 expect "make verus with passing proofs runs the counter" "$(tr -s ' ' < "$tmp/count.log" | sed 's/ $//')" \
-  "verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --no-base ."
+  "verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --summary --no-base ."
 rm -rf "$port/target"
 
 # Verify mode cleans VERUS_TARGET_DIR itself, which a fresh checkout's
@@ -387,7 +394,7 @@ rm -rf "$port/target"
 
 expect "make -n verus-count, VERUS_COUNT given" \
   "$(shows verus-count VERUS_BASE=none VERUS_COUNT="$countbin/verus-count")" \
-  "$countbin/verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --no-base ."
+  "$countbin/verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --summary --no-base ."
 
 expect "make -n verus-count-test builds and tests nothing" \
   "$(shows verus-count-test)" \
@@ -591,7 +598,7 @@ $(tag target)
 mkdir -p target/
 cargo clean --locked -p alpha -p beta --target-dir target/verus-partial
 cargo verus focus --locked -p alpha -p beta -j 1 -- --time-expanded --output-json --num-threads 8 > target/verus-stats.json
-verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --no-base .
+verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --summary --no-base .
 verify: make kani
 sh $home/make/kani.sh"
 expect "make -n verify, a port's own list" "$(shows verify VERUS_BASE=none VERIFY_TARGETS='verus-proofs kani-regular' | sed 1d)" \
@@ -836,7 +843,7 @@ expect "make -n verus, proved-port.mk included from verus/make/: the counter fro
 mkdir -p target/
 cargo clean --locked -p alpha -p beta --target-dir target/verus-partial
 cargo verus focus --locked -p alpha -p beta -j 1 -- --time-expanded --output-json > target/verus-stats.json
-verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --base-rev main ."
+verus-count --floor verus/FLOOR --rlimit target/verus-stats.json --summary --base-rev main ."
 expect "make -n verus-count-test, proved-port.mk included from verus/make/: no cargo test" \
   "$(shows verus-count-test)" \
   "echo 'verus-count-test: verus-count is not built here; its package tests it'"
