@@ -33,7 +33,11 @@
 # IR afresh rather than link it from its cache, and a compile of the
 # library whose rustc still gets `-C incremental=DIR` (from RUSTFLAGS,
 # CARGO_ENCODED_RUSTFLAGS or a cargo configuration's rustflags) is
-# refused. The IR is
+# refused. So is a run whose cargo configuration sets
+# build.rustc-workspace-wrapper, which noalias.sh's own wrapper would
+# replace; one in RUSTC_WORKSPACE_WRAPPER runs inside it. Before each
+# build the crate's IR files go from every out directory that is not a
+# build script's, so only IR the build writes is scanned. The IR is
 # NOALIAS_CRATE[-HASH].ll (no hash for a cdylib or dylib), or one
 # NOALIAS_CRATE[-HASH].*.rcgu.ll file for each codegen unit when the
 # release profile has more than one, in release/deps, or in
@@ -445,14 +449,49 @@ libdir() {
 # the library's unit, so a path new on each run would put each run's
 # outputs in a new build/PACKAGE/HASH.
 inner=${RUSTC_WORKSPACE_WRAPPER-}
+# A workspace wrapper the cargo configuration sets
+# (build.rustc-workspace-wrapper, in a .cargo/config.toml or .cargo/config
+# here or in a parent directory or CARGO_HOME, in
+# CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, or in a --config among the cargo
+# flags) is not run: the RUSTC_WORKSPACE_WRAPPER environment variable
+# noalias.sh sets replaces it, as any such variable does, so the IR
+# would not be that of the library the port ships (one that adds a
+# --cfg, say). Stable cargo has no command that prints the setting, so
+# the run is refused when one of those sets it and the caller's
+# environment does not set RUSTC_WORKSPACE_WRAPPER (which outranks it
+# for cargo too, even empty); the caller puts the wrapper there instead,
+# and the wrapper below runs it.
+if [ -z "${RUSTC_WORKSPACE_WRAPPER+set}" ]; then
+  wwkey='^[^#]*rustc-workspace-wrapper["'\'']?[[:space:]]*='
+  wwset=
+  [ -z "${CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER-}" ] || wwset=CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER
+  d=$(pwd)
+  while [ -z "$wwset" ]; do
+    for c in "$d/.cargo/config.toml" "$d/.cargo/config"; do
+      [ -f "$c" ] && grep -qE "$wwkey" "$c" && wwset=$c && break
+    done
+    [ "$d" != / ] || break
+    d=$(dirname "$d")
+  done
+  for c in "${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}/config.toml" "${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}/config"; do
+    [ -z "$wwset" ] || break
+    [ -f "$c" ] && grep -qE "$wwkey" "$c" && wwset=$c
+  done
+  for b in $builds; do
+    [ -z "$wwset" ] || break
+    eval "f=\"\${NOALIAS_CARGO_FLAGS-} \${NOALIAS_FLAGS_$b-}\""
+    case $f in *rustc-workspace-wrapper*) wwset="the cargo flags of build $b" ;; esac
+  done
+  [ -z "$wwset" ] || refuse "the cargo configuration sets build.rustc-workspace-wrapper ($wwset), which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace, so the IR scanned would not be the library the port ships: set RUSTC_WORKSPACE_WRAPPER to that wrapper in the environment instead, and noalias.sh runs it inside its own"
+fi
 wrapper=$work/rustc-no-incremental
 cat >"$wrapper" <<'WRAPPER'
 #!/bin/sh
 # noalias.sh's RUSTC_WORKSPACE_WRAPPER: cargo runs it as
 # `WRAPPER RUSTC ARGS...` for each workspace member.
 refuse() {
-  echo "$1" >>"$NOALIAS_INCR_LOG"
-  echo "noalias.sh: ${CARGO_PKG_NAME:-a member}'s rustc gets $1 (incremental compilation)" >&2
+  echo "$1${2:+ ($2)}" >>"$NOALIAS_INCR_LOG"
+  echo "noalias.sh: ${CARGO_PKG_NAME:-a member}'s rustc gets $1 (${2:-incremental compilation})" >&2
   exit 1
 }
 # check ARG: refuse ARG if it turns incremental compilation on. cg is
@@ -476,7 +515,7 @@ for a in "$@"; do
     @*)
       # rustc reads an @FILE argument as the arguments FILE holds, one a
       # line. One it cannot read is refused.
-      [ -f "${a#@}" ] && [ -r "${a#@}" ] || refuse "$a (an argument file noalias.sh cannot read)"
+      [ -f "${a#@}" ] && [ -r "${a#@}" ] || refuse "$a" "an argument file noalias.sh cannot read, so it cannot tell whether it turns incremental compilation on"
       while IFS= read -r l || [ -n "$l" ]; do
         check "${l%"$(printf '\r')"}"
       done <"${a#@}"
@@ -508,30 +547,43 @@ for b in $builds; do
   # this build does not write is not scanned. Its dependencies stay
   # built. cargo names them CRATE-HASH, or CRATE alone for a library
   # that builds a cdylib or dylib.
+  # Any other out directory loses the crate's IR files too (CRATE.ll,
+  # CRATE-*.ll, CRATE.*.rcgu.ll), unless its fingerprint marks it a
+  # build script's (build-script-NAME) or its run's
+  # (run-build-script-NAME), whose files stay: one with no fingerprint
+  # (a build interrupted after rustc wrote its IR, or a build directory
+  # restored from a cache) may be the library's, which cargo builds
+  # there again, and IR left there from an earlier build (a codegen unit
+  # this build does not write, a whole-crate .ll) would be scanned with
+  # this build's, whatever its time. A build script whose fingerprint is
+  # gone is run again by cargo, so it writes its files again.
   for deps in "$target/release/deps" "$target"/*/release/deps "$target/release/build"/*/*/out "$target"/*/release/build/*/*/out; do
-    libdir "$deps" || continue
-    rm -f "$deps/$crate".* "$deps/$crate"-* "$deps/lib$crate".* "$deps/lib$crate"-*
+    [ -d "$deps" ] || continue
+    if libdir "$deps"; then
+      rm -f "$deps/$crate".* "$deps/$crate"-* "$deps/lib$crate".* "$deps/lib$crate"-*
+      continue
+    fi
+    bs=
+    for fp in "${deps%/out}"/fingerprint/build-script-* "${deps%/out}"/fingerprint/run-build-script-*; do
+      [ ! -e "$fp" ] || bs=1
+    done
+    [ -n "$bs" ] || rm -f "$deps/$crate".ll "$deps/$crate"-*.ll "$deps/$crate".*.rcgu.ll
   done
   # -C opt-level=3, after the profile's: rustc marks parameters noalias
   # and readonly only when it optimizes, so with opt-level 0 (a profile,
   # or CARGO_PROFILE_RELEASE_OPT_LEVEL) no &mut self would be noalias,
   # and the run would pass on IR that shows nothing.
-  # Only IR this build wrote is scanned: files newer than a stamp made
-  # just before it and not newer than one made just after it. The
-  # cleanup above skips an out directory with no lib-CRATE fingerprint
-  # (as a build interrupted after rustc wrote its IR leaves it), and
-  # cargo then builds the library there again, so an earlier CRATE.ll
-  # there would otherwise outrank this build's .rcgu.ll files; the
-  # second stamp keeps out such a file dated after the build (a build
-  # directory restored from a cache, or copied from a machine whose
-  # clock runs ahead), and one dated inside the build's window, which
-  # timestamps cannot tell from this build's, is caught below: one build
-  # writes a whole-crate .ll or .rcgu.ll files, never both, so a target
-  # with both is refused. test -nt (busybox's, as find -newer) compares
-  # whole seconds, so the build starts a second after the first stamp: a
-  # file written before it is never newer than it, one written by the
-  # build always is, and none written by the build is newer than the
-  # second.
+  # The cleanup above is what keeps an earlier build's IR out of the
+  # scan, whatever its time. As a second guard, only files newer than a
+  # stamp made just before the build and not newer than one made just
+  # after it are scanned, and a target with both a whole-crate .ll and
+  # .rcgu.ll files (one build writes one kind, never both) is refused,
+  # so IR written into the library's out directory by something else
+  # during the build cannot pass unseen either. test -nt (busybox's, as
+  # find -newer) compares whole seconds, so the build starts a second
+  # after the first stamp: a file written before it is never newer than
+  # it, one written by the build always is, and none written by the
+  # build is newer than the second.
   # CARGO_INCREMENTAL=0 outranks a profile's incremental (or the
   # caller's CARGO_INCREMENTAL): with incremental compilation, rustc
   # hard-links a reused codegen unit's .rcgu.ll from its incremental
@@ -585,11 +637,10 @@ for b in $builds; do
       done
     done
     # One build writes either one whole-crate .ll or a set of .rcgu.ll
-    # files for a target, never both, so when both are here one kind is
-    # an earlier build's whose time fell inside this build's window (a
-    # build directory restored from a cache, or from a machine whose
-    # clock runs ahead by less than the build took). Which kind cannot be
-    # told, so the run refuses rather than choose.
+    # files for a target, never both, so when both are here one kind was
+    # written there during the build by something other than this
+    # build's rustc (the cleanup above took out any earlier build's).
+    # Which kind cannot be told, so the run refuses rather than choose.
     if [ -n "$whole" ] && [ -n "$units" ]; then
       echo "$b: both a whole-crate .ll ($whole) and per-unit .rcgu.ll files for $crate under $rel: one build writes only one kind, so some are not this build's; remove $target and run again" >&2
       exit 1

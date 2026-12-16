@@ -48,25 +48,37 @@ where it reports drift.
   CRATE`. It now reads, and clears before each build, the out
   directories of the library's units (those whose fingerprint has a
   `lib-CRATE` file) as well as `deps/`, so an older cargo works as
-  before. A build script's `OUT_DIR`, a sibling there, is neither
-  scanned nor cleared. Only IR the run's own build wrote (newer than a
-  stamp it makes a second before the build, and not newer than one it
-  makes right after) is scanned, so an earlier build's `CRATE.ll` left
-  in an out directory with no fingerprint (an interrupted build, or a
-  build directory restored from a cache or from a machine whose clock
-  runs ahead) cannot decide the verdict; each build takes a second
-  longer. One dated inside the build's window, beside the build's own
-  per-unit `.rcgu.ll` files, is refused (`both a whole-crate .ll ...
-  and per-unit .rcgu.ll files`; remove the build's target directory and
-  run again), since one build writes only one kind. Its builds run with
+  before. A build script's `OUT_DIR`, a sibling there (its fingerprint
+  has a `build-script-NAME` or `run-build-script-NAME` file), is neither
+  scanned nor cleared. Every other out directory, one with no
+  fingerprint included (an interrupted build, or a build directory
+  restored from a cache), loses the crate's IR files (`CRATE.ll`,
+  `CRATE-*.ll`, `CRATE.*.rcgu.ll`) before each build, so an earlier
+  build's whole-crate `.ll` or a codegen unit the build does not write
+  cannot decide the verdict, whatever its time. As a second guard, only
+  IR newer than a stamp made a second before the build and not newer
+  than one made right after it is scanned (each build takes a second
+  longer), and a target with both a whole-crate `.ll` and per-unit
+  `.rcgu.ll` files is refused (`both a whole-crate .ll ... and per-unit
+  .rcgu.ll files`; remove the build's target directory and run again),
+  since one build writes only one kind. Its builds run with
   `CARGO_INCREMENTAL=0`, which outranks a profile's
   `incremental = true`, so every codegen unit's IR is written afresh
   rather than linked from the incremental cache with an older time. A
   `-C incremental=DIR` that rustc still gets from RUSTFLAGS,
   CARGO_ENCODED_RUSTFLAGS or a cargo configuration's rustflags is
   refused (through a `RUSTC_WORKSPACE_WRAPPER` it copies into the
-  build's target directory, which runs the caller's own one, if any),
-  rather than scanning only the codegen units rustc recompiled.
+  build's target directory, which runs the caller's own
+  `RUSTC_WORKSPACE_WRAPPER` environment variable, if any), rather than
+  scanning only the codegen units rustc recompiled, as is an @FILE
+  argument file it cannot read. That variable replaces a
+  `build.rustc-workspace-wrapper` set in the cargo configuration, which
+  would no longer run, so the IR scanned might not be the library the
+  port ships; such a run is refused before any build (a
+  `.cargo/config.toml` or `.cargo/config` in the port or a parent
+  directory or in `CARGO_HOME`, `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`,
+  or a `--config` in `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>`
+  that names it). No port this repository holds sets one.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
   and later pass every rustc themselves,
   `--force-warn=unused_crate_dependencies` (which leaves unsafe_code's
@@ -87,7 +99,11 @@ where it reports drift.
    template's proofs step does.
 3. Nothing to change for the counter's lockfile moves.
 4. A port on rust-1.99 or older changes nothing for `make noalias` and
-   `make lint-unsafe`.
+   `make lint-unsafe`, unless its cargo configuration sets
+   `build.rustc-workspace-wrapper`: `make noalias` then refuses to run,
+   and the port sets `RUSTC_WORKSPACE_WRAPPER` to that wrapper in the
+   environment of `make noalias` instead (noalias.sh runs it inside its
+   own wrapper).
    A port moving to rust-1.100 or later moves its pin to 0.4.14 first,
    or in the same change as its rust stream, as 0.3.1's note 1 lists
    (`PROVED_PORT_VERSION` and every `theseus-proved-port~` pin), once
