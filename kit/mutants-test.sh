@@ -7,7 +7,9 @@
 # kani check, NOBUILD every cargo check before it checks anything (a
 # compiler error), NOLOCK every cargo check before the compiler (a lock
 # file cargo cannot resolve), KANI_EXTRA has a kani check name another
-# harness beside its own, KANI_TWICE its own twice, FAKE every check with a compiler error that
+# harness beside its own, KANI_TWICE its own twice, LONGKANI and
+# LONGBUILD a kani or a build check with a reason of over 240 characters,
+# FAKE every check with a compiler error that
 # quotes the kinds' lines, HANG makes it hang, STUBBORN makes it hang
 # ignoring TERM, with a child that ignores it too. Each case spells out
 # the lines it expects:
@@ -63,6 +65,8 @@
 #     tracked link out with a directory has nothing deleted below the
 #     link's target, and one that replaces tracked files with hard links
 #     out has nothing written through them;
+#   - a reason cut to 240 characters keeps the file:line Kani or rustc
+#     gives (a long failed check, a long compiler error);
 #   - an equivalent mutant with no PASS runs its list's KILL checks; a
 #     verus check with no MODULE verifies the whole crate;
 #   - FILE#N/M replaces the Nth occurrence; a file with no final newline
@@ -134,6 +138,11 @@ if grep -rq KANI_CBMC6 src; then
 	printf '\nCBMC failed with status 6\nVERIFICATION:- FAILED\n'
 	exit 1
 fi
+if grep -rq LONGKANI src; then
+	printf '\nSUMMARY:\n ** 1 of 1 failed\nFailed Checks: assertion failed: %s\n File: "src/a.rs", line 2, in core::check_one\n\nVERIFICATION:- FAILED\n' \
+		"$(awk 'BEGIN { while (n++ < 300) printf "x" }')"
+	exit 1
+fi
 if grep -rq BROKEN_KANI src; then
 	printf '\nSUMMARY:\n ** 1 of 1 failed\nFailed Checks: assertion failed: x == 1\n File: "src/a.rs", line 2, in core::check_one\n\nVERIFICATION:- FAILED\n'
 	exit 1
@@ -153,6 +162,12 @@ if grep -rq STUBBORN src; then
 fi
 if grep -rq NOBUILD src; then
 	echo "error[E0425]: cannot find value \`z\` in this scope"
+	echo "  --> src/a.rs:2:5"
+	echo "error: could not compile \`core\` (lib) due to 1 previous error"
+	exit 101
+fi
+if grep -rq LONGBUILD src; then
+	echo "error[E0308]: mismatched types: $(awk 'BEGIN { while (n++ < 300) printf "y" }')"
 	echo "  --> src/a.rs:2:5"
 	echo "error: could not compile \`core\` (lib) due to 1 previous error"
 	exit 101
@@ -539,6 +554,9 @@ row KEXTRA ke1 src/a.rs 'fn one' 'fn one /* KANI_EXTRA BROKEN_KANI */' 'kani cor
 row KEXTRA ke2 src/a.rs 'fn two' 'fn two /* KANI_EXTRA */' 'make both' 'kani core check_one'
 theorem KTWICE kw1
 row KTWICE kw1 src/a.rs 'fn one' 'fn one /* KANI_TWICE BROKEN_KANI */' 'kani core check_one'
+theorem KLONG kl1 kl2
+row KLONG kl1 src/a.rs 'fn one' 'fn one /* LONGKANI */' 'kani core check_one'
+row KLONG kl2 src/a.rs 'let y' 'let y = LONGBUILD; let w' 'build core'
 theorem JOBSTATE js1 js2
 row JOBSTATE js1 src/a.rs 'fn one' 'fn one /* harmless */' 'equivalent: a comment' 'make leave'
 row JOBSTATE js2 src/a.rs 'fn two' 'fn two /* harmless */' 'make needleft'
@@ -787,6 +805,12 @@ $w
 in
 $got"
 done
+# A reason of over 240 characters is cut before the file:line Kani or
+# rustc gives goes after it.
+kl1=$(printf 'Failed Checks: assertion failed: %s' "$(awk 'BEGIN { while (n++ < 300) printf "x" }')" | cut -c1-240)
+kl2=$(printf 'error[E0308]: mismatched types: %s' "$(awk 'BEGIN { while (n++ < 300) printf "y" }')" | cut -c1-240)
+one KLONG 0 "KILLED KLONG/kl1 by kani core check_one: $kl1 (src/a.rs:2)" \
+	"KILLED KLONG/kl2 by build core: $kl2 (src/a.rs:2:5)"
 # A KILL check that passes only once a PASS check of another mutant left
 # a file in CARGO_TARGET_DIR, and leaves it as it refuses: in one job it
 # passes after its control run there, so the comment survives; with two

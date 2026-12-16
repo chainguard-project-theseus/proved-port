@@ -846,7 +846,9 @@ run() {
 # kani check the first panic or failed check, unless cargo could not
 # compile, a failed check with the file:line Kani puts under it (Kani
 # 0.68.0's cbmc_property_renderer.rs: ` File: "F", line N, in FN`);
-# else the first error line with the file:line rustc puts under it.
+# else the first error line with the file:line rustc puts under it. The
+# line, its blanks squeezed, is cut to 240 characters before the
+# file:line goes after it, so that a long one keeps its place.
 first() {
 	awk -v kind="${2%% *}" '
 		m == "" && /^error: mutants: / { m = $0 }
@@ -860,12 +862,14 @@ first() {
 		}
 		k == "" && (/panicked at/ || /Failed Checks:/ || /VERIFICATION:- FAILED/ || /test result: FAILED/) { k = $0; if (/Failed Checks:/) fl = NR }
 		END {
-			if (e != "") { s = e; if (l != "") s = s " (" l ")" }
-			if (k != "" && (e == "" || ((kind == "test" || kind == "kani") && !cc))) { s = k; if (kl != "") s = s " (" kl ")" }
-			if (m != "") s = m
-			if (s == "") s = "(no error line)"
+			if (e != "") { s = e; x = l }
+			if (k != "" && (e == "" || ((kind == "test" || kind == "kani") && !cc))) { s = k; x = kl }
+			if (m != "") { s = m; x = "" }
+			if (s == "") { s = "(no error line)"; x = "" }
 			gsub(/[ \t]+/, " ", s)
-			print substr(s, 1, 240)
+			s = substr(s, 1, 240)
+			if (x != "") s = s " (" x ")"
+			print s
 		}' "$1"
 }
 
