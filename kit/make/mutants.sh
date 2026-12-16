@@ -898,7 +898,10 @@ clean() {
 	# to a file out of TREE (the copies have none: tar writes each file
 	# alone): it goes before anything is written, so that neither a
 	# restore below nor the next mutant writes through it, and the
-	# unmutated tree's file comes back below.
+	# unmutated tree's file comes back below. That takes an untracked
+	# one too (a build's output that cargo links into deps/ when its
+	# target directory is in TREE), which would go below anyway, as a
+	# path a check created.
 	(cd "$_t" && find . -type f -links +1) > "$_st/hard" || return 1
 	while IFS= read -r _p; do
 		rm -f "${_t:?}/$_p" || return 1
