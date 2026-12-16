@@ -38,7 +38,7 @@
 #     build's .rcgu.ll files during the build is refused;
 #   - with incremental compilation on in the release profile and several
 #     codegen units, a rerun gives the same verdict; `-C incremental=DIR`
-#     in the caller's flags (RUSTFLAGS, as -C or --codegen, or grouped
+#     in the caller's flags (RUSTFLAGS, as -C, --C or --codegen, or grouped
 #     after other short options, -OCincremental= or -gOC incremental=,
 #     CARGO_ENCODED_RUSTFLAGS, build.rustflags, an @FILE) is refused, as
 #     is an @FILE the wrapper cannot read; the caller's
@@ -48,10 +48,11 @@
 #     RUSTC_WORKSPACE_WRAPPER unset, a cargo configuration that could set
 #     build.rustc-workspace-wrapper (a .cargo/config.toml or
 #     .cargo/config here or in a parent of its physical path, or
-#     CARGO_HOME's, with `..` dropped by name and a relative one from the
-#     directory cargo starts in, or HOME/.cargo's, whatever it holds: the
-#     key bare, quoted, with an escape, after a `#` in a string, an
-#     include key; CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is
+#     CARGO_HOME's, with `..` dropped by name or, through a symlink,
+#     taken as given, and a relative one from the directory cargo starts
+#     in, or HOME/.cargo's, whatever it holds: the key bare, quoted,
+#     with an escape, after a `#` in a string, an include key;
+#     CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is
 #     refused, as is a run with neither CARGO_HOME nor HOME set (cargo
 #     then reads the password database's home directory), unless a
 #     configuration file found above settles it, and one whose
@@ -568,10 +569,14 @@ echo "ok incremental compilation in the profile, and its rerun"
 # one argument, so -OCincremental=DIR (-O, then -C with the rest of the
 # argument) and -gOC incremental=DIR (-g, -O, then -C with the next
 # argument) are refused too; so is a -C after an argument that only ends
-# in C (-Cmetadata=xC, whose C is in -C's value, not an option).
+# in C (-Cmetadata=xC, whose C is in -C's value, not an option). It also
+# takes a one-letter option written as a long one, so --C incremental=DIR
+# and --C=incremental=DIR are refused as -C's.
 printf '%s\n' -C "incremental=$tmp/inc" > "$tmp/incr-args"
 for _c in "rustflags:-C incremental=$tmp/inc:RUSTFLAGS=-C incremental=$tmp/inc" \
   "codegen:--codegen incremental=$tmp/inc:RUSTFLAGS=--codegen incremental=$tmp/inc" \
+  "long-c:--C incremental=$tmp/inc:RUSTFLAGS=--C incremental=$tmp/inc" \
+  "long-c-eq:--C=incremental=$tmp/inc:RUSTFLAGS=--C=incremental=$tmp/inc" \
   "grouped:-OCincremental=$tmp/inc:RUSTFLAGS=-OCincremental=$tmp/inc" \
   "grouped-next:-gOC incremental=$tmp/inc:RUSTFLAGS=-gOC incremental=$tmp/inc" \
   "after-c:-C incremental=$tmp/inc:RUSTFLAGS=-Cmetadata=xC -C incremental=$tmp/inc" \
@@ -588,7 +593,7 @@ for _c in "rustflags:-C incremental=$tmp/inc:RUSTFLAGS=-C incremental=$tmp/inc" 
     || { cat "$tmp/$_n" >&2; fail "$_n: no line naming $_flag"; }
   ! grep -q '^default: \(ok\|FAIL\)' "$tmp/$_n" || { cat "$tmp/$_n" >&2; fail "$_n: a verdict despite the refusal"; }
 done
-echo "ok -C incremental in the caller's flags is refused (RUSTFLAGS, -C and --codegen, grouped short options, CARGO_ENCODED_RUSTFLAGS, build.rustflags, @FILE)"
+echo "ok -C incremental in the caller's flags is refused (RUSTFLAGS, -C, --C and --codegen, grouped short options, CARGO_ENCODED_RUSTFLAGS, build.rustflags, @FILE)"
 
 # An @FILE argument the wrapper cannot read is refused, since it cannot
 # tell whether the file turns incremental compilation on. The caller's
@@ -791,6 +796,16 @@ mv "$tmp/ch/config" "$tmp/ch/config.toml"
 refused ww-config-home-dotdot "$tmp/ch/config.toml" CARGO_HOME="$tmp/missing/../ch"
 refused ww-config-home-relative "$tmp/ch/config.toml" CARGO_HOME=../ch
 rm -r "$tmp/ch"
+# A cargo that joins CARGO_HOME without normalizing it leaves the `..`
+# to the system, which takes it after a symlink: $tmp/hl/link/../ch,
+# with link to $tmp/hb/c, is then $tmp/hb/ch, which holds the only
+# configuration ($tmp/hl/ch, the lexical path, does not exist), so the
+# path as given is checked too.
+mkdir -p "$tmp/hl" "$tmp/hb/c" "$tmp/hb/ch"
+ln -s "$tmp/hb/c" "$tmp/hl/link"
+cp "$tmp/ww.toml" "$tmp/hb/ch/config.toml"
+refused ww-config-home-dotdot-symlink "$tmp/hl/link/../ch/config.toml" CARGO_HOME="$tmp/hl/link/../ch"
+rm -r "$tmp/hl" "$tmp/hb"
 # HOME/.cargo when CARGO_HOME is unset.
 mkdir -p "$tmp/ww-home/.cargo"
 : > "$tmp/ww-home/.cargo/config.toml"
@@ -826,15 +841,21 @@ rm -r "$tmp/.cargo"
 # real directory.
 nl='
 '
-mkdir -p "$tmp/ch${nl}x" "$tmp/hm${nl}x/.cargo" "$fx/ch${nl}x" "$tmp/nd${nl}x/fixture/ch" "$tmp/te${nl}/.cargo"
+mkdir -p "$tmp/ch${nl}x" "$tmp/hm${nl}x/.cargo" "$fx/ch${nl}x" "$tmp/nd${nl}x/fixture/ch" "$tmp/te${nl}/.cargo" "$tmp/th${nl}/ch"
 cp "$tmp/ww.toml" "$tmp/ch${nl}x/config.toml"
 cp "$tmp/ww.toml" "$tmp/hm${nl}x/.cargo/config.toml"
 cp "$tmp/ww.toml" "$fx/ch${nl}x/config.toml"
 cp "$tmp/ww.toml" "$tmp/nd${nl}x/fixture/ch/config.toml"
 cp "$tmp/ww.toml" "$tmp/te${nl}/.cargo/config.toml"
+cp "$tmp/ww.toml" "$tmp/th${nl}/ch/config.toml"
 cp -R "$fx/Cargo.toml" "$fx/src" "$tmp/nd${nl}x/fixture"
 cp -R "$fx/Cargo.toml" "$fx/Cargo.lock" "$fx/src" "$tmp/te${nl}"
-for _c in cargo-home home relative dir dir-trailing; do
+cp -R "$fx/Cargo.toml" "$fx/Cargo.lock" "$fx/src" "$tmp/th${nl}"
+# dir-trailing-home: from a directory whose name ends in a newline, with
+# CARGO_HOME=ch and the only configuration at ch/config.toml there (no
+# .cargo above), which a CARGO_HOME made absolute against the path with
+# its newline dropped ($tmp/th/ch) would miss: the run stays refused.
+for _c in cargo-home home relative dir dir-trailing dir-trailing-home; do
   _n=ww-config-newline-$_c
   : > "$tmp/ww.log"
   rm -rf "$tmp/ww-target"
@@ -844,6 +865,7 @@ for _c in cargo-home home relative dir dir-trailing; do
     relative) _v=CARGO_HOME; run "$_n" 2 CARGO_HOME="ch${nl}x" NOALIAS_TARGET_DIR="$tmp/ww-target" ;;
     dir) _v=; run "$_n" 2 RUN_DIR="$tmp/nd${nl}x/fixture" CARGO_HOME=ch NOALIAS_TARGET_DIR="$tmp/ww-target" ;;
     dir-trailing) _v=; run "$_n" 2 RUN_DIR="$tmp/te${nl}" NOALIAS_TARGET_DIR="$tmp/ww-target" ;;
+    dir-trailing-home) _v=; run "$_n" 2 RUN_DIR="$tmp/th${nl}" CARGO_HOME=ch NOALIAS_TARGET_DIR="$tmp/ww-target" ;;
   esac
   if [ -n "$_v" ]; then
     grep -qF "noalias.sh: $_v, as cargo takes it (from the physical directory when relative), holds a newline, so noalias.sh cannot tell" "$tmp/$_n" \
@@ -854,7 +876,7 @@ for _c in cargo-home home relative dir dir-trailing; do
   fi
   [ ! -d "$tmp/ww-target" ] && [ ! -s "$tmp/ww.log" ] || fail "$_n: a build ran despite the refusal"
 done
-rm -r "$tmp/ch${nl}x" "$tmp/hm${nl}x" "$fx/ch${nl}x" "$tmp/nd${nl}x" "$tmp/te${nl}/.cargo"
+rm -r "$tmp/ch${nl}x" "$tmp/hm${nl}x" "$fx/ch${nl}x" "$tmp/nd${nl}x" "$tmp/te${nl}/.cargo" "$tmp/th${nl}"
 # With RUSTC_WORKSPACE_WRAPPER set, a relative one is taken from that
 # directory with its trailing newline kept: $tmp/te<newline>/ww-rel
 # runs, not $tmp/te/ww-rel, which logs to ww-decoy.log.
@@ -889,7 +911,7 @@ refused ww-config-file "a --config in the cargo flags of build default" NOALIAS_
 cp "$tmp/ww.toml" "$fx/ww-rel.toml"
 refused ww-config-file-eq "a --config in the cargo flags of build b" NOALIAS_BUILDS=b NOALIAS_FLAGS_b="--config=ww-rel.toml"
 rm "$fx/ww-rel.toml"
-echo "ok with RUSTC_WORKSPACE_WRAPPER unset, a cargo configuration that could set a workspace wrapper (a configuration file here or a parent, also of the physical path through a symlink, or in CARGO_HOME (its .. dropped by name, a relative one from the directory cargo starts in) or HOME/.cargo, either file name, whatever it holds; neither CARGO_HOME nor HOME set, unless a file found above settles it; a CARGO_HOME or HOME that holds a newline, or a directory whose physical path does, at the end of its name too; CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is refused, and the wrapper runs from RUSTC_WORKSPACE_WRAPPER (none when it is empty)"
+echo "ok with RUSTC_WORKSPACE_WRAPPER unset, a cargo configuration that could set a workspace wrapper (a configuration file here or a parent, also of the physical path through a symlink, or in CARGO_HOME (its .. dropped by name, or taken as given through a symlink, a relative one from the directory cargo starts in) or HOME/.cargo, either file name, whatever it holds; neither CARGO_HOME nor HOME set, unless a file found above settles it; a CARGO_HOME or HOME that holds a newline, or a directory whose physical path does, at the end of its name too; CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is refused, and the wrapper runs from RUSTC_WORKSPACE_WRAPPER (none when it is empty)"
 
 # An rlib alone: cargo names the IR noalias_fx-HASH.ll.
 lib no

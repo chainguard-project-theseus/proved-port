@@ -68,7 +68,9 @@ where it reports drift.
   `-C incremental=DIR` that rustc still gets from RUSTFLAGS,
   CARGO_ENCODED_RUSTFLAGS or a cargo configuration's rustflags, however
   it is written (also grouped after other short options, as
-  `-OCincremental=DIR` or `-gOC incremental=DIR`), is refused (through
+  `-OCincremental=DIR` or `-gOC incremental=DIR`, or as rustc's long
+  spelling of `-C`, `--C incremental=DIR` or `--C=incremental=DIR`), is
+  refused (through
   a `RUSTC_WORKSPACE_WRAPPER` it copies into the build's target
   directory, which runs the caller's own
   `RUSTC_WORKSPACE_WRAPPER` environment variable, if any, a relative
@@ -83,7 +85,9 @@ where it reports drift.
   `.cargo/config` exists in the port or a parent of its physical
   directory, as cargo walks them, or in `CARGO_HOME` (`HOME/.cargo`
   when it is unset; a relative one taken from the directory cargo
-  starts in and its `..` dropped by name, as cargo takes it), whatever
+  starts in and its `..` dropped by name, as cargo 1.100 takes it, and
+  also as given, for a cargo that leaves the `..` to the system, which
+  through a symlink names another directory), whatever
   it holds; neither `CARGO_HOME` nor `HOME` is set (cargo then reads
   the home directory from the password database, which noalias.sh does
   not look up); the `CARGO_HOME` or `HOME` taken, made absolute, holds

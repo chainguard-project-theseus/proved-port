@@ -446,15 +446,15 @@ libdir() {
 }
 # The RUSTC_WORKSPACE_WRAPPER each build runs the library's rustc (and
 # any other member's) through: it refuses a compile whose rustc gets
-# `-C incremental=DIR` (written -Cincremental=, --codegen incremental=
-# or --codegen=incremental=, or grouped after other short options, as
-# -OCincremental= or -gOC incremental=, also in an @FILE argument
-# file), which the caller's flags or cargo configuration can pass and
-# CARGO_INCREMENTAL=0 does not take out. It logs the flag to
-# NOALIAS_INCR_LOG and fails the compile; otherwise it runs the
-# caller's RUSTC_WORKSPACE_WRAPPER, if any, as cargo would have. Each
-# build copies it to its target
-# directory and runs it from there: cargo hashes the wrapper's path into
+# `-C incremental=DIR` (written -Cincremental=, --codegen incremental=,
+# --codegen=incremental=, --C incremental= or --C=incremental=, or
+# grouped after other short options, as -OCincremental= or -gOC
+# incremental=, also in an @FILE argument file), which the caller's
+# flags or cargo configuration can pass and CARGO_INCREMENTAL=0 does not
+# take out. It logs the flag to NOALIAS_INCR_LOG and fails the compile;
+# otherwise it runs the caller's RUSTC_WORKSPACE_WRAPPER, if any, as
+# cargo would have. Each build copies it to its target directory and
+# runs it from there: cargo hashes the wrapper's path into
 # the library's unit, so a path new on each run would put each run's
 # outputs in a new build/PACKAGE/HASH.
 # Cargo takes a RUSTC_WORKSPACE_WRAPPER that holds a `/` (or a `\`) as a
@@ -493,8 +493,10 @@ esac
 # CARGO_HOME is cargo's (empty is unset), or HOME/.cargo, taken as cargo
 # takes it: a relative one from the physical directory cargo starts in,
 # and its `.` and `..` dropped by name, not resolved
-# (CARGO_HOME=/tmp/missing/../cargo is /tmp/cargo). With HOME empty or
-# unset as well, cargo takes the account's home directory from the
+# (CARGO_HOME=/tmp/missing/../cargo is /tmp/cargo), and as given too,
+# for a cargo that leaves the `..` to the system (which takes it after
+# a symlink, so through one it names another directory). With HOME
+# empty or unset as well, cargo takes the account's home directory from the
 # password database, which a BusyBox guest may have no getent to read,
 # so that run is refused too, as is one whose CARGO_HOME (or HOME, when
 # it is the one taken), made absolute, holds a newline, and one whose
@@ -562,8 +564,13 @@ if [ -z "${RUSTC_WORKSPACE_WRAPPER+set}" ]; then
     case $ch in
       *"$nl"*) refuse "$hv, as cargo takes it (from the physical directory when relative), holds a newline, so noalias.sh cannot tell whether a cargo home configuration there could set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace: set $hv to a path without one, or set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own" ;;
     esac
+    # The path as given is checked as well as the lexical one: cargo
+    # 1.100.1 drops the `..` by name, but a cargo that joins CARGO_HOME
+    # without normalizing it leaves the `..` to the system, which takes
+    # it after a symlink (/a/link/../ch, link to /b/c, is /b/ch).
+    raw=$ch
     ch=$(lexical "$ch")
-    for c in "${ch%/}/config.toml" "${ch%/}/config"; do
+    for c in "${ch%/}/config.toml" "${ch%/}/config" "${raw%/}/config.toml" "${raw%/}/config"; do
       [ -n "$wwset" ] || [ ! -e "$c" ] || wwset=$c
     done
   fi
@@ -591,7 +598,7 @@ refuse() {
   exit 1
 }
 # check ARG: refuse ARG if it turns incremental compilation on. cg is
-# set after a -C or --codegen whose option is the next argument.
+# set after a -C, --C or --codegen whose option is the next argument.
 cg=
 check() {
   if [ -n "$cg" ]; then
@@ -603,8 +610,10 @@ check() {
     cg=
   fi
   case $1 in
-    -C | --codegen) cg=$1 ;;
-    --codegen=incremental | --codegen=incremental=*) refuse "$1" ;;
+    # rustc's option parser also takes a one-letter option written as a
+    # long one: --C incremental=DIR and --C=incremental=DIR are -C's.
+    -C | --codegen | --C) cg=$1 ;;
+    --codegen=incremental | --codegen=incremental=* | --C=incremental | --C=incremental=*) refuse "$1" ;;
     --*) ;;
     # rustc's option parser takes short options grouped in one argument:
     # -OCincremental=DIR is -O and -C incremental=DIR, and -gOC takes
