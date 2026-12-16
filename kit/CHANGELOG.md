@@ -78,7 +78,10 @@ where it reports drift.
   `.cargo/config.toml` or `.cargo/config` in the port or a parent
   directory or in `CARGO_HOME`, `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`,
   or a `--config` in `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>`
-  that names it). No port this repository holds sets one.
+  that names it, as `KEY=VALUE` or in the file it names). So is a run
+  whose configuration file or `--config` has an `include` key, since
+  noalias.sh does not read the files it includes. No port this
+  repository holds has either.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
   and later pass every rustc themselves,
   `--force-warn=unused_crate_dependencies` (which leaves unsafe_code's
@@ -100,10 +103,11 @@ where it reports drift.
 3. Nothing to change for the counter's lockfile moves.
 4. A port on rust-1.99 or older changes nothing for `make noalias` and
    `make lint-unsafe`, unless its cargo configuration sets
-   `build.rustc-workspace-wrapper`: `make noalias` then refuses to run,
-   and the port sets `RUSTC_WORKSPACE_WRAPPER` to that wrapper in the
-   environment of `make noalias` instead (noalias.sh runs it inside its
-   own wrapper).
+   `build.rustc-workspace-wrapper` or has an `include` key: `make
+   noalias` then refuses to run, and the port sets
+   `RUSTC_WORKSPACE_WRAPPER` in the environment of `make noalias`
+   instead, to that wrapper or empty for none (noalias.sh runs it inside
+   its own wrapper).
    A port moving to rust-1.100 or later moves its pin to 0.4.14 first,
    or in the same change as its rust stream, as 0.3.1's note 1 lists
    (`PROVED_PORT_VERSION` and every `theseus-proved-port~` pin), once

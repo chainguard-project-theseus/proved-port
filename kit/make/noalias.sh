@@ -35,7 +35,8 @@
 # CARGO_ENCODED_RUSTFLAGS or a cargo configuration's rustflags) is
 # refused. So is a run whose cargo configuration sets
 # build.rustc-workspace-wrapper, which noalias.sh's own wrapper would
-# replace; one in RUSTC_WORKSPACE_WRAPPER runs inside it. Before each
+# replace, or has an include key, whose files it does not read; one in
+# RUSTC_WORKSPACE_WRAPPER runs inside it. Before each
 # build the crate's IR files go from every out directory that is not a
 # build script's, so only IR the build writes is scanned. The IR is
 # NOALIAS_CRATE[-HASH].ll (no hash for a cdylib or dylib), or one
@@ -453,35 +454,76 @@ inner=${RUSTC_WORKSPACE_WRAPPER-}
 # (build.rustc-workspace-wrapper, in a .cargo/config.toml or .cargo/config
 # here or in a parent directory or CARGO_HOME, in
 # CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, or in a --config among the cargo
-# flags) is not run: the RUSTC_WORKSPACE_WRAPPER environment variable
-# noalias.sh sets replaces it, as any such variable does, so the IR
-# would not be that of the library the port ships (one that adds a
-# --cfg, say). Stable cargo has no command that prints the setting, so
-# the run is refused when one of those sets it and the caller's
-# environment does not set RUSTC_WORKSPACE_WRAPPER (which outranks it
-# for cargo too, even empty); the caller puts the wrapper there instead,
-# and the wrapper below runs it.
+# flags, as KEY=VALUE or as the path of a file) is not run: the
+# RUSTC_WORKSPACE_WRAPPER environment variable noalias.sh sets replaces
+# it, as any such variable does, so the IR would not be that of the
+# library the port ships (one that adds a --cfg, say). Stable cargo has
+# no command that prints the setting, so the run is refused when one of
+# those sets it and the caller's environment does not set
+# RUSTC_WORKSPACE_WRAPPER (which outranks it for cargo too, even empty);
+# the caller puts the wrapper there instead, and the wrapper below runs
+# it. A configuration file or --config with an `include` key pulls in
+# files this does not read, which may set it, so that run is refused
+# the same way.
 if [ -z "${RUSTC_WORKSPACE_WRAPPER+set}" ]; then
   wwkey='^[^#]*rustc-workspace-wrapper["'\'']?[[:space:]]*='
+  inckey='^[[:space:]]*(["'\'']?include["'\'']?[[:space:]]*=|\[\[?[[:space:]]*["'\'']?include["'\'']?[[:space:]]*\]\]?)'
   wwset=
+  wwinc=
+  # wwfile FILE: sets wwset to FILE when FILE, a cargo configuration
+  # file, sets the wrapper, and wwinc too when it has an include key.
+  wwfile() {
+    [ -f "$1" ] || return 0
+    if grep -qE "$wwkey" "$1"; then
+      wwset=$1
+    elif grep -qE "$inckey" "$1"; then
+      wwset=$1 wwinc=1
+    fi
+  }
   [ -z "${CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER-}" ] || wwset=CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER
   d=$(pwd)
   while [ -z "$wwset" ]; do
     for c in "$d/.cargo/config.toml" "$d/.cargo/config"; do
-      [ -f "$c" ] && grep -qE "$wwkey" "$c" && wwset=$c && break
+      [ -n "$wwset" ] || wwfile "$c"
     done
     [ "$d" != / ] || break
     d=$(dirname "$d")
   done
   for c in "${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}/config.toml" "${CARGO_HOME:-${HOME:-/nonexistent}/.cargo}/config"; do
-    [ -z "$wwset" ] || break
-    [ -f "$c" ] && grep -qE "$wwkey" "$c" && wwset=$c
+    [ -n "$wwset" ] || wwfile "$c"
   done
+  # The cargo flags, split into words as cargo gets them: the word after
+  # --config, or the rest of a --config=, is read by cargo as a
+  # configuration file when it names an existing path (from the
+  # directory cargo runs in, this one), and as KEY=VALUE otherwise.
   for b in $builds; do
     [ -z "$wwset" ] || break
     eval "f=\"\${NOALIAS_CARGO_FLAGS-} \${NOALIAS_FLAGS_$b-}\""
-    case $f in *rustc-workspace-wrapper*) wwset="the cargo flags of build $b" ;; esac
+    next=
+    # shellcheck disable=SC2086 # the flags are word lists
+    for w in $f; do
+      v=
+      if [ -n "$next" ]; then
+        v=$w
+      else
+        case $w in --config=*) v=${w#--config=} ;; esac
+      fi
+      next=
+      [ "$w" != --config ] || next=1
+      [ -n "$v" ] || continue
+      if [ -e "$v" ]; then
+        wwfile "$v"
+        [ -z "$wwset" ] || wwset="$wwset, a --config in the cargo flags of build $b"
+      else
+        case $v in
+          *rustc-workspace-wrapper*) wwset="the cargo flags of build $b" ;;
+          include* | \"include\"* | \'include\'*) wwset="the cargo flags of build $b" wwinc=1 ;;
+        esac
+      fi
+      [ -z "$wwset" ] || break
+    done
   done
+  [ -z "$wwinc" ] || refuse "the cargo configuration has an include key ($wwset), and noalias.sh does not read the files it includes, so it cannot tell whether they set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace: set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own"
   [ -z "$wwset" ] || refuse "the cargo configuration sets build.rustc-workspace-wrapper ($wwset), which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace, so the IR scanned would not be the library the port ships: set RUSTC_WORKSPACE_WRAPPER to that wrapper in the environment instead, and noalias.sh runs it inside its own"
 fi
 wrapper=$work/rustc-no-incremental

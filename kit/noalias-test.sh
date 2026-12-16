@@ -27,21 +27,26 @@
 #     unit) gives the same verdicts, and an earlier run's single .ll in
 #     the same target directory is not scanned;
 #   - an earlier build's clean whole-crate .ll left in the library's out
-#     directory with its fingerprint gone is not scanned either: with
-#     several codegen units and the type Unpin, the run fails, also when
-#     that .ll is dated a day after the build or inside the build's
-#     window (it is cleared before the build); so is an earlier build's
-#     extra codegen unit dated inside the window, which would otherwise
-#     be the only &mut self witness; a whole-crate .ll written beside
-#     this build's .rcgu.ll files during the build is refused;
+#     directory with its fingerprint gone is cleared before the build,
+#     not scanned: with several codegen units and the type Unpin, the
+#     run fails, also when that .ll is dated inside the build's window;
+#     so is an earlier build's extra codegen unit dated inside the
+#     window, which would otherwise be the only &mut self witness; a
+#     whole-crate .ll put in the library's out directory after the
+#     cleanup and dated a day after or before the build is not scanned
+#     (the timestamp filters), and one written there beside this
+#     build's .rcgu.ll files during the build is refused;
 #   - with incremental compilation on in the release profile and several
 #     codegen units, a rerun gives the same verdict; `-C incremental=DIR`
 #     in the caller's flags (RUSTFLAGS, as -C or --codegen,
 #     CARGO_ENCODED_RUSTFLAGS, build.rustflags, an @FILE) is refused, as
 #     is an @FILE the wrapper cannot read; the caller's
 #     RUSTC_WORKSPACE_WRAPPER still runs; a build.rustc-workspace-wrapper
-#     in the cargo configuration alone (a .cargo/config.toml,
-#     CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, a --config) is refused;
+#     in the cargo configuration alone (a .cargo/config.toml or
+#     .cargo/config here or in a parent directory, CARGO_HOME's,
+#     CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, a --config KEY=VALUE or FILE)
+#     is refused, as is an include key in a configuration file or
+#     --config;
 #   - a rerun in the same target directory builds the library again and
 #     gives the same verdict;
 #   - NOALIAS_CARGO_FLAGS reach cargo: from the fixture's parent, with
@@ -344,11 +349,13 @@ echo "ok an earlier run's IR is not scanned"
 
 # An earlier build's clean whole-crate noalias_fx.ll left in the
 # library's out directory with no fingerprint (a build interrupted after
-# rustc wrote its IR): noalias.sh's cleanup skips that directory, and
-# cargo builds the library there again. With the type Unpin and several
+# rustc wrote its IR), where cargo builds the library again: noalias.sh's
+# cleanup clears the crate's IR from that directory too, since no
+# fingerprint marks it a build script's. With the type Unpin and several
 # codegen units, the run must fail on this build's .rcgu.ll files, not
-# pass on the old .ll. With a cargo before 1.100 (no such out
-# directory) the file goes in deps/, and the case holds as well.
+# pass on the old .ll, and the old .ll is gone afterwards. With a cargo
+# before 1.100 (no such out directory) the file goes in deps/, and the
+# case holds as well.
 lib yes
 run gap-whole 0 NOALIAS_TARGET_DIR="$tmp/gap-whole-target"
 has gap-whole "$clean"
@@ -364,19 +371,41 @@ cp "$tmp/clean.ll" "$_out/noalias_fx.ll"
 lib no
 run gap 1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/gap-target"
 has gap "$flagged"
-echo "ok an earlier build's IR in an out directory with no fingerprint is not scanned"
+[ ! -e "$_out/noalias_fx.ll" ] || fail "gap: the earlier build's noalias_fx.ll is still in the out directory"
+echo "ok an earlier build's IR in an out directory with no fingerprint is cleared, not scanned"
 
-# The same with that clean noalias_fx.ll dated a day ahead (a build
-# directory restored from a cache, or copied from a machine whose clock
-# runs ahead): it is newer than the stamp made before the build, but
-# also newer than the one made after it, so it is not scanned either. A
-# day, so that no build is slow enough to bring it inside the window.
-libout rm
-cp "$tmp/clean.ll" "$_out/noalias_fx.ll"
-touch -d "@$(($(date +%s) + 86400))" "$_out/noalias_fx.ll"
-run gap-future 1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/gap-target"
-has gap-future "$flagged"
-echo "ok an earlier build's IR dated after the build is not scanned"
+# The timestamp filters, the second guard behind that cleanup: a clean
+# noalias_fx.ll that a cargo on PATH puts in the library's out directory
+# after the cleanup, so it is still there when the IR is scanned, dated
+# a day after the build (a file copied from a machine whose clock runs
+# ahead) or a day before it. It is newer than the stamp made after the
+# build, or not newer than the one made before it, so it is not
+# scanned: the run fails on this build's .rcgu.ll files. Were it scanned,
+# the run would refuse a target with both a whole-crate .ll and .rcgu.ll
+# files instead. A day, so that no build is slow enough to bring it
+# inside the window.
+# drop_cargo FILE TIME: a cargo on PATH ($tmp/touch) that copies the
+# clean run's whole-crate IR to FILE, dated TIME (seconds since the
+# epoch), and then runs cargo.
+drop_cargo() {
+  mkdir -p "$tmp/touch"
+  cat > "$tmp/touch/cargo" << EOF
+#!/bin/sh
+cp "$tmp/clean.ll" "$1"
+touch -d "@$2" "$1"
+exec "$(command -v cargo)" "\$@"
+EOF
+  chmod +x "$tmp/touch/cargo"
+}
+for _c in future:86400 past:-86400; do
+  _n=gap-${_c%%:*}
+  libout
+  drop_cargo "$_out/noalias_fx.ll" "$(($(date +%s) + ${_c#*:}))"
+  run "$_n" 1 PATH="$tmp/touch:$PATH" CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/gap-target"
+  has "$_n" "$flagged"
+  [ -e "$_out/noalias_fx.ll" ] || fail "$_n: the dropped noalias_fx.ll is gone, so the scan never saw it"
+done
+echo "ok IR in the library's out directory dated after or before the build is not scanned"
 
 # The same with that clean noalias_fx.ll dated inside the build's window
 # (a cache's clock ahead by less than the build takes): a cargo on PATH
@@ -525,7 +554,79 @@ grep -q "^noalias.sh: the cargo configuration sets build.rustc-workspace-wrapper
 run ww-config-flag 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_CARGO_FLAGS="--config build.rustc-workspace-wrapper=\"$tmp/ww\""
 grep -q "^noalias.sh: the cargo configuration sets build.rustc-workspace-wrapper (the cargo flags of build default), " "$tmp/ww-config-flag" \
   || { cat "$tmp/ww-config-flag" >&2; fail "ww-config-flag: no refusal naming the cargo flags"; }
-echo "ok a workspace wrapper set only in the cargo configuration is refused, and runs from RUSTC_WORKSPACE_WRAPPER"
+# The other places cargo reads it from: the legacy name .cargo/config,
+# a parent directory's .cargo/config.toml, CARGO_HOME's config.toml or
+# config, and a file a --config names (as the word after it, or after
+# --config=, from the directory noalias.sh runs cargo in). Each is
+# refused before any build, naming the file.
+printf '[build]\nrustc-workspace-wrapper = "%s"\n' "$tmp/ww" > "$tmp/ww.toml"
+# ww_refused NAME TEXT: run NAME was refused before any build, its
+# message naming TEXT as where the wrapper is set.
+ww_refused() {
+  grep -qF "noalias.sh: the cargo configuration sets build.rustc-workspace-wrapper ($2), " "$tmp/$1" \
+    || { cat "$tmp/$1" >&2; fail "$1: no refusal naming $2"; }
+  [ ! -d "$tmp/ww-target" ] && [ ! -s "$tmp/ww.log" ] || fail "$1: a build ran despite the refusal"
+}
+: > "$tmp/ww.log"
+rm -rf "$tmp/ww-target"
+mkdir -p "$fx/.cargo"
+cp "$tmp/ww.toml" "$fx/.cargo/config"
+run ww-config-legacy 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
+ww_refused ww-config-legacy "$fx/.cargo/config"
+rm -r "$fx/.cargo"
+mkdir -p "$tmp/.cargo"
+cp "$tmp/ww.toml" "$tmp/.cargo/config.toml"
+run ww-config-parent 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
+ww_refused ww-config-parent "$tmp/.cargo/config.toml"
+rm -r "$tmp/.cargo"
+mkdir -p "$tmp/ch"
+cp "$tmp/ww.toml" "$tmp/ch/config.toml"
+run ww-config-home 2 NOALIAS_TARGET_DIR="$tmp/ww-target" CARGO_HOME="$tmp/ch"
+ww_refused ww-config-home "$tmp/ch/config.toml"
+mv "$tmp/ch/config.toml" "$tmp/ch/config"
+run ww-config-home-legacy 2 NOALIAS_TARGET_DIR="$tmp/ww-target" CARGO_HOME="$tmp/ch"
+ww_refused ww-config-home-legacy "$tmp/ch/config"
+rm -r "$tmp/ch"
+run ww-config-file 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_CARGO_FLAGS="--config $tmp/ww.toml"
+ww_refused ww-config-file "$tmp/ww.toml, a --config in the cargo flags of build default"
+cp "$tmp/ww.toml" "$fx/ww-rel.toml"
+run ww-config-file-eq 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_BUILDS=b NOALIAS_FLAGS_b="--config=ww-rel.toml"
+ww_refused ww-config-file-eq "ww-rel.toml, a --config in the cargo flags of build b"
+rm "$fx/ww-rel.toml"
+# A configuration file with an include key (the fixture's
+# .cargo/config.toml including the file that sets the wrapper, as a
+# list of paths or of tables), or a --config FILE or KEY=VALUE with one:
+# noalias.sh does not read the files they include, so those runs are
+# refused too, naming where the key is. With RUSTC_WORKSPACE_WRAPPER
+# set, which outranks the included setting for cargo too, the run is
+# not refused, and that wrapper runs.
+# ww_include NAME TEXT: run NAME was refused before any build, its
+# message naming TEXT as where the include key is.
+ww_include() {
+  grep -qF "noalias.sh: the cargo configuration has an include key ($2), " "$tmp/$1" \
+    || { cat "$tmp/$1" >&2; fail "$1: no refusal naming $2"; }
+  [ ! -d "$tmp/ww-target" ] && [ ! -s "$tmp/ww.log" ] || fail "$1: a build ran despite the refusal"
+}
+mkdir -p "$fx/.cargo"
+printf 'include = ["%s"]\n' "$tmp/ww.toml" > "$tmp/ww-inc.toml"
+cp "$tmp/ww-inc.toml" "$fx/.cargo/config.toml"
+run ww-include 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
+ww_include ww-include "$fx/.cargo/config.toml"
+printf '[[include]]\npath = "%s"\n' "$tmp/ww.toml" > "$fx/.cargo/config.toml"
+run ww-include-table 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
+ww_include ww-include-table "$fx/.cargo/config.toml"
+rm -r "$fx/.cargo"
+run ww-include-file 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_CARGO_FLAGS="--config $tmp/ww-inc.toml"
+ww_include ww-include-file "$tmp/ww-inc.toml, a --config in the cargo flags of build default"
+run ww-include-flag 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_CARGO_FLAGS="--config include=[\"$tmp/ww.toml\"]"
+ww_include ww-include-flag "the cargo flags of build default"
+mkdir -p "$fx/.cargo"
+cp "$tmp/ww-inc.toml" "$fx/.cargo/config.toml"
+run ww-include-env 1 NOALIAS_TARGET_DIR="$tmp/ww-target" RUSTC_WORKSPACE_WRAPPER="$tmp/ww"
+has ww-include-env "$flagged"
+grep -qx noalias-fx "$tmp/ww.log" || fail "ww-include-env: the RUSTC_WORKSPACE_WRAPPER did not run"
+rm -r "$fx/.cargo"
+echo "ok a workspace wrapper set only in the cargo configuration (here or a parent, CARGO_HOME, either file name, --config KEY=VALUE or FILE), or an include key, is refused, and runs from RUSTC_WORKSPACE_WRAPPER"
 
 # An rlib alone: cargo names the IR noalias_fx-HASH.ll.
 lib no
