@@ -4,8 +4,11 @@
 # from the repository root.
 # Wolfi does not package the linter, so this fetches the pinned upstream
 # release and checks its SHA-256 (the digests GitHub publishes for the
-# release assets) before running it: challoc's ci/shellcheck.sh, with
-# the same pin.
+# release assets) before running it, as challoc's ci/shellcheck.sh does.
+# The two pins move separately and nothing cross-checks them. To confirm
+# a sum, compare it with the `digest` field the GitHub releases API
+# (repos/koalaman/shellcheck/releases/tags/$version) returns for the
+# asset shellcheck-$version.linux.<machine>.tar.xz, or hash that tarball.
 set -eu
 version=v0.12.0
 case $(uname -m) in
