@@ -419,26 +419,31 @@ expect "make -n kani-regular keeps the port's CBMC arguments and KANI_ARGS" \
   "$(shows kani-regular KANI_CBMC_ARGS='--unwind 4' KANI_ARGS='--features quantum8' KANI_JOBS=4)" \
   "KANI_JOBS= KANI_FORMAT=regular KANI_CBMC_ARGS='--unwind 4 --verbosity 9' KANI_FAIL_PATTERN='warning: ignoring' sh $home/make/kani.sh --features quantum8"
 
-# verus-mutants passes make verus's cargo and Verus settings and the
-# KANI_MANIFEST to mutants.sh; MUTANTS_BASE, else VERUS_BASE unless it
-# is none, becomes --changed, and MUTANTS_ARGS follow. verus-mutants-check runs no cargo and takes none.
+# verus-mutants passes make verus's crates, cargo and Verus settings,
+# KANI_ARGS and the KANI_MANIFEST to mutants.sh; MUTANTS_BASE, else
+# VERUS_BASE unless it is none, becomes --changed, and MUTANTS_ARGS (the
+# lists, which mutants.sh takes only without a base) follow.
+# verus-mutants-check runs no cargo and takes none.
 expect "make -n verus-mutants" "$(shows verus-mutants)" \
-  "VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' sh $home/make/mutants.sh"
-expect "make -n verus-mutants, a base, a list, the Verus settings" \
-  "$(shows verus-mutants MUTANTS_BASE=origin/main MUTANTS_ARGS=verus/mutants/T1.tsv VERUS_CARGO_FLAGS='--features verus' VERUS_THREADS=8)" \
-  "VERUS_CARGO_FLAGS='--features verus' VERUS_FLAGS='' VERUS_THREADS='8' sh $home/make/mutants.sh --changed origin/main verus/mutants/T1.tsv"
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
+expect "make -n verus-mutants, a base, the Verus and Kani settings" \
+  "$(shows verus-mutants MUTANTS_BASE=origin/main VERUS_CRATES='core  capi' VERUS_CARGO_FLAGS='--features verus' VERUS_THREADS=8 KANI_ARGS='--features q8')" \
+  "VERUS_CRATES='core capi' VERUS_CARGO_FLAGS='--features verus' VERUS_FLAGS='' VERUS_THREADS='8' KANI_ARGS='--features q8' sh $home/make/mutants.sh --changed origin/main"
+expect "make -n verus-mutants, a list" \
+  "$(shows verus-mutants MUTANTS_ARGS=verus/mutants/T1.tsv)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh verus/mutants/T1.tsv"
 expect "make -n verus-mutants, the mutants check's VERUS_BASE" \
   "$(shows verus-mutants VERUS_BASE=0123abc)" \
-  "VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' sh $home/make/mutants.sh --changed 0123abc"
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh --changed 0123abc"
 expect "make -n verus-mutants, VERUS_BASE=none runs every list" \
   "$(shows verus-mutants VERUS_BASE=none)" \
-  "VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' sh $home/make/mutants.sh"
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
 expect "make -n verus-mutants, MUTANTS_BASE over VERUS_BASE" \
   "$(shows verus-mutants VERUS_BASE=0123abc MUTANTS_BASE=origin/main)" \
-  "VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' sh $home/make/mutants.sh --changed origin/main"
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh --changed origin/main"
 expect "make -n verus-mutants takes VERUS_CARGO_FLAGS' --manifest-path for kani checks" \
   "$(shows verus-mutants VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml')" \
-  "VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml' VERUS_FLAGS='' VERUS_THREADS='' KANI_MANIFEST='crates/uutils/Cargo.toml' sh $home/make/mutants.sh"
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' KANI_MANIFEST='crates/uutils/Cargo.toml' sh $home/make/mutants.sh"
 expect "make -n verus-mutants-check" "$(shows verus-mutants-check)" "sh $home/make/mutants.sh --check"
 expect "make -n verus-mutants-check, a list" "$(shows verus-mutants-check MUTANTS_ARGS=verus/mutants/T1.tsv)" \
   "sh $home/make/mutants.sh --check verus/mutants/T1.tsv"

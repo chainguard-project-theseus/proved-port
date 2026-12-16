@@ -364,8 +364,8 @@ export KANI_CRATES KANI_FLAGS KANI_LIST_FLAGS KANI_JOBS KANI_FORMAT KANI_CBMC_AR
 # VERUS_BASE to that base, and no MUTANTS_ variable.
 # MUTANTS_ARGS go to mutants.sh after the options (list files to run).
 # The verus checks of a mutant take VERUS_CARGO_FLAGS, VERUS_FLAGS and
-# VERUS_THREADS as `make verus` does, and its kani checks the KANI_
-# settings above.
+# VERUS_THREADS as `make verus` does, and name only VERUS_CRATES when it
+# is set; its kani checks take the KANI_ settings and KANI_ARGS above.
 MUTANTS_DIR ?= verus/mutants
 MUTANTS_THEOREMS ?= verus/theorems
 MUTANTS_JOBS ?=
@@ -378,8 +378,9 @@ MUTANTS_ARGS ?=
 export MUTANTS_DIR MUTANTS_THEOREMS MUTANTS_JOBS MUTANTS_SHARD MUTANTS_SHARDS \
   MUTANTS_TIMEOUT MUTANTS_CARGO_FLAGS
 mutants_base = $(strip $(or $(strip $(MUTANTS_BASE)),$(filter-out none,$(strip $(VERUS_BASE)))))
-mutants_env = VERUS_CARGO_FLAGS='$(strip $(VERUS_CARGO_FLAGS))' VERUS_FLAGS='$(strip $(VERUS_FLAGS))' \
-  VERUS_THREADS='$(strip $(VERUS_THREADS))' $(kani_env)
+mutants_env = VERUS_CRATES='$(strip $(VERUS_CRATES))' VERUS_CARGO_FLAGS='$(strip $(VERUS_CARGO_FLAGS))' \
+  VERUS_FLAGS='$(strip $(VERUS_FLAGS))' VERUS_THREADS='$(strip $(VERUS_THREADS))' \
+  KANI_ARGS='$(strip $(KANI_ARGS))' $(kani_env)
 
 .PHONY: verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify
 

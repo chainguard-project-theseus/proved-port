@@ -20,6 +20,8 @@
 #     missing KIT fail every kit target before it runs anything; another
 #     verus-count first on PATH fails verus and verus-count; the
 #     recorded one passes;
+#   - make verus-mutants runs the installed mutants.sh, which refuses an
+#     unknown flag;
 #   - make verus-headers holds the port's Verus files to the installed
 #     templates, reads no verus/make or verus/count the port still has,
 #     and needs no `# kit:` line.
@@ -288,6 +290,17 @@ if [ "$rc" -ne 2 ] || ! grep -qF 'CODEGEN_LIB is empty' "$tmp/out"; then
   fail "the installed codegen.sh, no CODEGEN_LIB: got = exit $rc, want = exit 2 naming CODEGEN_LIB"
 fi
 echo "ok the installed codegen.sh refuses a run with no CODEGEN_LIB"
+# verus-mutants runs the mutants.sh the package installs, which refuses
+# a flag it does not know before it reads any list.
+expect "make -n verus-mutants: the package's mutants.sh" \
+  "$(shows "$installed" verus-mutants)" \
+  "VERUS_CRATES='a' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
+[ -f "$home/make/mutants.sh" ] || fail "the installed mutants.sh: got = missing, want = installed"
+if sh "$home/make/mutants.sh" --frob > "$tmp/out" 2>&1; then rc=0; else rc=$?; fi
+if [ "$rc" -ne 2 ] || ! grep -qF 'usage: sh mutants.sh' "$tmp/out"; then
+  fail "the installed mutants.sh --frob: got = exit $rc, $(cat "$tmp/out"), want = exit 2 and its usage"
+fi
+echo "ok the installed mutants.sh refuses an unknown flag"
 expect "make -n perf-budget: the package's perf-budget.sh" \
   "$(shows "$installed" perf-budget PERF_BUDGET_LIB=libc.so PERF_BUDGET_TABLE_default=t.txt)" \
   "PERF_BUDGET_LIB='libc.so' PERF_BUDGET_BUILDS='default' PERF_BUDGET_TABLE_default='t.txt' PERF_BUDGET_FLAGS_default='' PERF_BUDGET_CARGO_FLAGS='' PERF_BUDGET_TARGET_DIR='target' PERF_BUDGET_SELFTEST_EXPORT='' sh $home/make/perf-budget.sh check"
