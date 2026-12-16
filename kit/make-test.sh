@@ -1084,6 +1084,10 @@ runs "KANI_EXCLUDE" "$lb
 kani -p=beta" KANI_CRATES="alpha beta" KANI_EXCLUDE=alpha sh "$k"
 runs "KANI_HARNESS (the zlib port's foreach), with no listing" "kani -p=beta --harness b_one" \
   KANI_CRATES="alpha beta" KANI_ONLY=beta KANI_HARNESS=b_one sh "$k"
+# KANI_EXACT=yes (a mutant's kani check): the full name, that harness
+# alone, not every one whose name holds it.
+runs "KANI_HARNESS with KANI_EXACT=yes" "kani -p=beta --exact --harness m::b_one" \
+  KANI_CRATES="alpha beta" KANI_ONLY=beta KANI_HARNESS=m::b_one KANI_EXACT=yes sh "$k"
 runs "KANI_JOBS (the PCRE2 port)" "$la
 kani -p=alpha -j 4 --output-format terse" \
   KANI_CRATES=alpha KANI_JOBS=4 sh "$k"
@@ -1183,6 +1187,12 @@ refuses "KANI_ONLY and KANI_EXCLUDE on one crate" 1 KANI_CRATES="alpha beta" KAN
 refuses "a KANI_ONLY not in KANI_CRATES" 2 KANI_CRATES="alpha beta" KANI_ONLY=gamma sh "$k"
 refuses "KANI_ONLY with no KANI_CRATES" 2 KANI_ONLY=alpha sh "$k"
 refuses "KANI_HARNESS over two crates" 2 KANI_CRATES="alpha beta" KANI_HARNESS=a_one sh "$k"
+refuses "KANI_EXACT=yes with no KANI_HARNESS" 2 KANI_CRATES=alpha KANI_EXACT=yes sh "$k"
+grep -q 'KANI_EXACT=yes runs KANI_HARNESS by its full name; KANI_HARNESS is empty' "$tmp/out" ||
+  { cat "$tmp/out" >&2; fail "kani.sh KANI_EXACT=yes alone: got = no message naming KANI_HARNESS, want = one"; }
+refuses "a KANI_EXACT other than yes" 2 KANI_CRATES=alpha KANI_HARNESS=a_one KANI_EXACT=1 sh "$k"
+grep -q 'KANI_EXACT is yes (KANI_HARNESS is a full name) or empty, not 1' "$tmp/out" ||
+  { cat "$tmp/out" >&2; fail "kani.sh KANI_EXACT=1: got = no message, want = one"; }
 refuses "KANI_JOBS with regular output" 2 KANI_JOBS=4 KANI_FORMAT=regular sh "$k"
 refuses "KANI_SHARD past KANI_SHARDS" 2 KANI_SHARD=3 KANI_SHARDS=2 sh "$k"
 refuses "KANI_SHARDS 0" 2 KANI_SHARD=0 KANI_SHARDS=0 sh "$k"

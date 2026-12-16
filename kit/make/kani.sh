@@ -35,6 +35,10 @@
 #   KANI_HARNESS       one harness (Kani's --harness, which matches a
 #                      substring of the full name) of the one selected
 #                      crate: a port's foreach of KANI_ONLY and KANI_HARNESS
+#   KANI_EXACT         `yes`: KANI_HARNESS is the full name that --list
+#                      prints, and that harness alone runs (--exact), not
+#                      every one whose name holds it; any other value
+#                      exits 2, and so does `yes` with no KANI_HARNESS
 #   KANI_SHARDS        split every harness of the selected crates into
 #   KANI_SHARD         this many shards and run shard KANI_SHARD (1 to
 #                      KANI_SHARDS) of them, each by its full name
@@ -109,6 +113,7 @@ crates=${KANI_CRATES:-}
 only=${KANI_ONLY:-}
 exclude=${KANI_EXCLUDE:-}
 harness=${KANI_HARNESS:-}
+exact=${KANI_EXACT:-}
 shard=${KANI_SHARD:-}
 shards=${KANI_SHARDS:-}
 jobs=${KANI_JOBS:-}
@@ -128,6 +133,11 @@ case "$none" in
   '') ;;
   yes) [ -z "$harness$shard$shards" ] || usage "KANI_NONE=yes declares no harnesses; KANI_HARNESS and KANI_SHARD pick some" ;;
   *) usage "KANI_NONE is yes (no harnesses yet) or empty, not $none" ;;
+esac
+case "$exact" in
+  '') ;;
+  yes) [ -n "$harness" ] || usage "KANI_EXACT=yes runs KANI_HARNESS by its full name; KANI_HARNESS is empty" ;;
+  *) usage "KANI_EXACT is yes (KANI_HARNESS is a full name) or empty, not $exact" ;;
 esac
 case "$only$exclude$harness" in
   *[[:space:]]*) usage "KANI_ONLY, KANI_EXCLUDE and KANI_HARNESS each name one" ;;
@@ -385,7 +395,7 @@ for c in $selected; do
     [ -n "$picks" ] || continue
     run "$c" " --exact$picks" "$@"
   elif [ -n "$harness" ]; then
-    run "$c" " --harness $harness" "$@"
+    run "$c" "${exact:+ --exact} --harness $harness" "$@"
   else
     run "$c" "" "$@"
   fi

@@ -317,7 +317,8 @@ Proof, Kani and test mutants go into the tree as the theorem's list,
 `verus/mutants/<ID>.tsv`, one tab-separated line per edit: the mutant's
 name, the file (or `FILE#N/M`), the text it replaces (`\n` for a
 newline), the replacement, and what must refuse it (`verus CRATE
-[MODULE]`, `kani CRATE HARNESS`, `test CRATE [FILTER]`, `build CRATE`,
+[MODULE]`, `kani CRATE HARNESS` with the full name `kani.sh --list`
+prints, `test CRATE [FILTER]`, `build CRATE`,
 `make TARGET`, or `equivalent: REASON`), optionally followed by checks
 it must pass first. The kit's `mutants.sh` runs it (`make
 verus-mutants`; `make verus-mutants-check` in seconds, with no cargo),

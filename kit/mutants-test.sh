@@ -76,7 +76,7 @@ mkdir -p "$tmp/make" "$tmp/bin"
 cp "$src" "$tmp/make/mutants.sh"
 cat > "$tmp/make/kani.sh" <<'EOF'
 #!/bin/sh
-echo "kani.sh args=$* KANI_CRATES=$KANI_CRATES KANI_HARNESS=$KANI_HARNESS KANI_SHARD=${KANI_SHARD-} KANI_JOBS=${KANI_JOBS-}" >> "$STUB_LOG"
+echo "kani.sh args=$* KANI_CRATES=$KANI_CRATES KANI_HARNESS=$KANI_HARNESS KANI_EXACT=${KANI_EXACT-} KANI_SHARD=${KANI_SHARD-} KANI_JOBS=${KANI_JOBS-}" >> "$STUB_LOG"
 if grep -rq NOBUILD src; then echo "error[E0425]: cannot find value"; exit 1; fi
 if grep -rq FAKE src; then echo "error: VERIFICATION:- FAILED"; exit 1; fi
 if grep -rq BROKEN_KANI src; then
@@ -276,8 +276,8 @@ grep -q -- '^cargo test --locked -p core --features x -- one CARGO_TARGET_DIR=' 
 	fail "GOOD: no test call with MUTANTS_CARGO_FLAGS and the filter in $(cat "$STUB_LOG")"
 grep -q -- '^cargo check --locked -p core --all-targets --features x CARGO_TARGET_DIR=' "$STUB_LOG" ||
 	fail "GOOD: no build call in $(cat "$STUB_LOG")"
-grep -q '^kani.sh args=--features q8 KANI_CRATES=core KANI_HARNESS=check_one KANI_SHARD= KANI_JOBS=$' "$STUB_LOG" ||
-	fail "GOOD: no kani.sh call with KANI_ARGS, its crate and harness in $(cat "$STUB_LOG")"
+grep -q '^kani.sh args=--features q8 KANI_CRATES=core KANI_HARNESS=check_one KANI_EXACT=yes KANI_SHARD= KANI_JOBS=$' "$STUB_LOG" ||
+	fail "GOOD: no kani.sh call with KANI_ARGS, its crate and harness (exact) in $(cat "$STUB_LOG")"
 for d in "$tmp"/mutants.*; do [ ! -e "$d" ] || fail "GOOD: the copies were left in $d"; done
 
 # one NAME WANT-EXIT WANT-LINE...: runs the runner on list NAME alone and

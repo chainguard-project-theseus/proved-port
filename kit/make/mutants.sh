@@ -36,9 +36,14 @@
 #                                  `verification results:: ... N errors`
 #                                  with N > 0; with VERUS_CRATES set,
 #                                  CRATE is one of them
-#             kani CRATE HARNESS   kani.sh with KANI_CRATES=CRATE and
-#                                  KANI_HARNESS=HARNESS prints a line
-#                                  that begins `VERIFICATION:- FAILED`
+#             kani CRATE HARNESS   kani.sh with KANI_CRATES=CRATE,
+#                                  KANI_HARNESS=HARNESS and
+#                                  KANI_EXACT=yes prints a line that
+#                                  begins `VERIFICATION:- FAILED`;
+#                                  HARNESS is the full name that
+#                                  `kani.sh --list` prints, and that
+#                                  harness alone runs (Kani's --exact),
+#                                  not every one whose name holds it
 #             test CRATE [FILTER]  `cargo test -p CRATE -- FILTER` prints
 #                                  a line that begins `test result:
 #                                  FAILED`, and no `error: could not
@@ -171,7 +176,8 @@
 #   VERUS_CRATES       the crates `make verus` checks: a verus check of
 #                      another crate is BAD (empty: any crate)
 #   KANI_*             as `make kani` passes them to kani.sh; a kani
-#                      check sets KANI_CRATES and KANI_HARNESS and clears
+#                      check sets KANI_CRATES, KANI_HARNESS and
+#                      KANI_EXACT=yes and clears
 #                      KANI_ONLY, KANI_EXCLUDE, KANI_SHARD, KANI_SHARDS,
 #                      KANI_NONE and KANI_JOBS
 #   KANI_ARGS          kani.sh's arguments, as `make kani` passes them
@@ -686,7 +692,7 @@ run() {
 		;;
 	kani)
 		# shellcheck disable=SC2086
-		(cd "$_d" && KANI_CRATES=$1 KANI_HARNESS=$2 KANI_ONLY='' KANI_EXCLUDE='' KANI_SHARD='' KANI_SHARDS='' KANI_NONE='' KANI_JOBS='' exec setsid $_to sh "$here/kani.sh" ${KANI_ARGS:-}) < /dev/null > "$_log" 2>&1 &
+		(cd "$_d" && KANI_CRATES=$1 KANI_HARNESS=$2 KANI_EXACT=yes KANI_ONLY='' KANI_EXCLUDE='' KANI_SHARD='' KANI_SHARDS='' KANI_NONE='' KANI_JOBS='' exec setsid $_to sh "$here/kani.sh" ${KANI_ARGS:-}) < /dev/null > "$_log" 2>&1 &
 		;;
 	test)
 		# shellcheck disable=SC2086

@@ -47,8 +47,9 @@ where it reports drift.
   as git prints it (no `./`, no `//`). KILL is `verus CRATE [MODULE]` (a focused `cargo verus
   focus` run with the port's `VERUS_CARGO_FLAGS`, `VERUS_FLAGS` and
   `VERUS_THREADS` reports an error; CRATE one of `VERUS_CRATES` when it
-  is set), `kani CRATE HARNESS` (kani.sh with `KANI_HARNESS` and the
-  port's `KANI_ARGS`), `test CRATE [FILTER]` (a test fails, after the
+  is set), `kani CRATE HARNESS` (kani.sh with `KANI_HARNESS` and
+  `KANI_EXACT=yes`, so HARNESS is the full name `kani.sh --list` prints
+  and that harness alone runs, with the port's `KANI_ARGS`), `test CRATE [FILTER]` (a test fails, after the
   crate compiled; to pass, at least one test must run), `build CRATE` (the compiler refuses it: cargo's
   `could not compile`), `make TARGET`, or `equivalent: REASON`; PASS
   names checks the mutant must pass first (a PASS that names none is
@@ -109,6 +110,11 @@ where it reports drift.
   mutants.yaml beside verus.yaml.
 - `make kit-calls` (`proved-port-calls`) counts `MUTANTS_` among the
   kit's variables, which a call rule may not let a check set (#284).
+- kani.sh takes `KANI_EXACT=yes` (#284): `KANI_HARNESS` is then the
+  full name `kani.sh --list` prints, and that harness alone runs
+  (Kani's `--exact`), not every harness whose name holds it, as
+  `--harness` alone runs. Any other non-empty value, or `yes` with no
+  `KANI_HARNESS`, exits 2. `proved-port.mk` exports it.
 - The counter's lockfile (`kit/count/Cargo.lock`) moves its crates to
   their latest compatible releases: hashbrown 0.17.1 to 0.17.2, itoa
   1.0.18 to 1.0.19, memchr 2.8.3 to 2.8.4, serde, serde_core and
