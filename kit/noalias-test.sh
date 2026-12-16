@@ -43,10 +43,10 @@
 #     is an @FILE the wrapper cannot read; the caller's
 #     RUSTC_WORKSPACE_WRAPPER still runs; a build.rustc-workspace-wrapper
 #     in the cargo configuration alone (a .cargo/config.toml or
-#     .cargo/config here or in a parent directory, CARGO_HOME's,
+#     .cargo/config here or in a parent of its physical path, CARGO_HOME's,
 #     CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, a --config KEY=VALUE or FILE)
-#     is refused, as is an include key in a configuration file or
-#     --config;
+#     is refused, as is an include key in a configuration file (also after
+#     a byte order mark) or --config;
 #   - a rerun in the same target directory builds the library again and
 #     gives the same verdict;
 #   - NOALIAS_CARGO_FLAGS reach cargo: from the fixture's parent, with
@@ -579,6 +579,18 @@ cp "$tmp/ww.toml" "$tmp/.cargo/config.toml"
 run ww-config-parent 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
 ww_refused ww-config-parent "$tmp/.cargo/config.toml"
 rm -r "$tmp/.cargo"
+# Run through a symlink ($tmp/ww-link to a copy of the fixture in
+# $tmp/ww-phys): cargo walks up from the physical directory, so the
+# physical parent's configuration, which no logical parent has, is
+# refused.
+mkdir -p "$tmp/ww-phys/.cargo"
+mkdir "$tmp/ww-phys/fixture"
+cp -R "$fx/Cargo.toml" "$fx/src" "$tmp/ww-phys/fixture"
+cp "$tmp/ww.toml" "$tmp/ww-phys/.cargo/config.toml"
+ln -s "$tmp/ww-phys/fixture" "$tmp/ww-link"
+run ww-config-symlink 2 RUN_DIR="$tmp/ww-link" NOALIAS_TARGET_DIR="$tmp/ww-target"
+ww_refused ww-config-symlink "$(cd "$tmp/ww-phys" && pwd -P)/.cargo/config.toml"
+rm -r "$tmp/ww-link" "$tmp/ww-phys"
 mkdir -p "$tmp/ch"
 cp "$tmp/ww.toml" "$tmp/ch/config.toml"
 run ww-config-home 2 NOALIAS_TARGET_DIR="$tmp/ww-target" CARGO_HOME="$tmp/ch"
@@ -615,6 +627,10 @@ ww_include ww-include "$fx/.cargo/config.toml"
 printf '[[include]]\npath = "%s"\n' "$tmp/ww.toml" > "$fx/.cargo/config.toml"
 run ww-include-table 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
 ww_include ww-include-table "$fx/.cargo/config.toml"
+# After a UTF-8 byte order mark, which cargo's TOML parser skips.
+printf '\357\273\277include = ["%s"]\n' "$tmp/ww.toml" > "$fx/.cargo/config.toml"
+run ww-include-bom 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
+ww_include ww-include-bom "$fx/.cargo/config.toml"
 rm -r "$fx/.cargo"
 run ww-include-file 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_CARGO_FLAGS="--config $tmp/ww-inc.toml"
 ww_include ww-include-file "$tmp/ww-inc.toml, a --config in the cargo flags of build default"
@@ -626,7 +642,7 @@ run ww-include-env 1 NOALIAS_TARGET_DIR="$tmp/ww-target" RUSTC_WORKSPACE_WRAPPER
 has ww-include-env "$flagged"
 grep -qx noalias-fx "$tmp/ww.log" || fail "ww-include-env: the RUSTC_WORKSPACE_WRAPPER did not run"
 rm -r "$fx/.cargo"
-echo "ok a workspace wrapper set only in the cargo configuration (here or a parent, CARGO_HOME, either file name, --config KEY=VALUE or FILE), or an include key, is refused, and runs from RUSTC_WORKSPACE_WRAPPER"
+echo "ok a workspace wrapper set only in the cargo configuration (here or a parent, also of the physical path through a symlink, CARGO_HOME, either file name, --config KEY=VALUE or FILE), or an include key (also after a byte order mark), is refused, and runs from RUSTC_WORKSPACE_WRAPPER"
 
 # An rlib alone: cargo names the IR noalias_fx-HASH.ll.
 lib no

@@ -75,12 +75,13 @@ where it reports drift.
   `build.rustc-workspace-wrapper` set in the cargo configuration, which
   would no longer run, so the IR scanned might not be the library the
   port ships; such a run is refused before any build (a
-  `.cargo/config.toml` or `.cargo/config` in the port or a parent
-  directory or in `CARGO_HOME`, `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`,
-  or a `--config` in `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>`
-  that names it, as `KEY=VALUE` or in the file it names). So is a run
-  whose configuration file or `--config` has an `include` key, since
-  noalias.sh does not read the files it includes. No port this
+  `.cargo/config.toml` or `.cargo/config` in the port or a parent of
+  its physical directory, as cargo walks them, or in `CARGO_HOME`,
+  `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`, or a `--config` in
+  `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>` that names it, as
+  `KEY=VALUE` or in the file it names). So is a run whose configuration
+  file (also after a UTF-8 byte order mark) or `--config` has an
+  `include` key, since noalias.sh does not read the files it includes. No port this
   repository holds has either.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
   and later pass every rustc themselves,

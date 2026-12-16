@@ -452,7 +452,7 @@ libdir() {
 inner=${RUSTC_WORKSPACE_WRAPPER-}
 # A workspace wrapper the cargo configuration sets
 # (build.rustc-workspace-wrapper, in a .cargo/config.toml or .cargo/config
-# here or in a parent directory or CARGO_HOME, in
+# here or in a parent of this directory's physical path or CARGO_HOME, in
 # CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, or in a --config among the cargo
 # flags, as KEY=VALUE or as the path of a file) is not run: the
 # RUSTC_WORKSPACE_WRAPPER environment variable noalias.sh sets replaces
@@ -467,7 +467,10 @@ inner=${RUSTC_WORKSPACE_WRAPPER-}
 # the same way.
 if [ -z "${RUSTC_WORKSPACE_WRAPPER+set}" ]; then
   wwkey='^[^#]*rustc-workspace-wrapper["'\'']?[[:space:]]*='
-  inckey='^[[:space:]]*(["'\'']?include["'\'']?[[:space:]]*=|\[\[?[[:space:]]*["'\'']?include["'\'']?[[:space:]]*\]\]?)'
+  # A first line may start with a UTF-8 byte order mark, which cargo's
+  # TOML parser skips.
+  bom=$(printf '\357\273\277')
+  inckey='^('"$bom"')?[[:space:]]*(["'\'']?include["'\'']?[[:space:]]*=|\[\[?[[:space:]]*["'\'']?include["'\'']?[[:space:]]*\]\]?)'
   wwset=
   wwinc=
   # wwfile FILE: sets wwset to FILE when FILE, a cargo configuration
@@ -481,7 +484,9 @@ if [ -z "${RUSTC_WORKSPACE_WRAPPER+set}" ]; then
     fi
   }
   [ -z "${CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER-}" ] || wwset=CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER
-  d=$(pwd)
+  # Cargo walks up from the physical directory it runs in, not from a
+  # path through a symlink.
+  d=$(pwd -P)
   while [ -z "$wwset" ]; do
     for c in "$d/.cargo/config.toml" "$d/.cargo/config"; do
       [ -n "$wwset" ] || wwfile "$c"
