@@ -250,6 +250,12 @@
 //! that returns another kind than its row names, on a stale or duplicate
 //! row, and on an alias of `c_mint` or `CToken` through which either would
 //! go unseen.
+//!
+//! `--summary` ends the output with the figures a proof pull request
+//! quotes ([`summary`]), between Chainguard Checks' summary markers: each
+//! table's header and `shipped` row, the coverage floor lines, the rlimit
+//! headroom line, the three largest shares and the exit status. It
+//! changes no exit status.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -263,6 +269,7 @@ mod ledger;
 mod mints;
 mod reach;
 mod rlimit;
+mod summary;
 
 use config::Config;
 
@@ -7687,7 +7694,7 @@ fn seam_tables(root: &Path, c: &config::Seams) -> (Vec<String>, String) {
 /// What `--help` prints: the forms of the command line and each option.
 /// kit/count/README.md has the whole story.
 const USAGE: &str = "\
-usage: verus-count [--config FILE] [--list] [--floor FILE [--base-rev REV | --no-base]] [--rlimit STATS] [ROOT]
+usage: verus-count [--config FILE] [--list] [--floor FILE [--base-rev REV | --no-base]] [--rlimit STATS] [--summary] [ROOT]
        verus-count [--config FILE] --badge [ROOT]
        verus-count --version | --help
 
@@ -7701,6 +7708,8 @@ ROOT is the repository root (default .), and FILE the configuration
   --no-base       run --floor with no base (a local run, or the first FLOOR)
   --rlimit STATS  hold each verified function to verus/RLIMIT, from Verus's
                   --time-expanded --output-json statistics
+  --summary       end with the figures a proof pull request quotes, as a
+                  check's Markdown summary (::sandbox-summary::)
   --badge         print the README badge line FLOOR's figures give
   --version       print the counter's version
   --help, -h      print this
@@ -7726,6 +7735,7 @@ struct Args {
     stats: Option<PathBuf>,
     config_file: Option<PathBuf>,
     root: Option<PathBuf>,
+    summary: bool,
 }
 
 /// Reads the arguments after the program name. An argument that starts
@@ -7747,6 +7757,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--help" | "-h" => out.help = true,
             "--no-base" => out.no_base = true,
             "--badge" => out.badge = true,
+            "--summary" => out.summary = true,
             "--floor" | "--base-rev" | "--rlimit" | "--config" => {
                 let v = args.next().ok_or_else(|| format!("{a} needs a value"))?;
                 match a.as_str() {
@@ -7776,10 +7787,11 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             || out.floor.is_some()
             || out.base_rev.is_some()
             || out.no_base
-            || out.stats.is_some())
+            || out.stats.is_some()
+            || out.summary)
     {
         return Err(
-            "--badge prints the badge line and checks nothing: give it without --list, --floor, --base-rev, --no-base or --rlimit".into(),
+            "--badge prints the badge line and checks nothing: give it without --list, --floor, --base-rev, --no-base, --rlimit or --summary".into(),
         );
     }
     Ok(out)
@@ -7797,6 +7809,7 @@ fn main() {
         stats,
         config_file,
         root,
+        summary,
     } = parse_args(std::env::args().skip(1)).unwrap_or_else(|e| usage(e));
     if help {
         println!("{USAGE}");
@@ -7969,7 +7982,9 @@ fn main() {
             std::process::exit(1);
         }
     }
-    let (shipped, room) = report(&root, &cfg, &c, &unshipped, &tests);
+    // The figures `--summary` prints at the end ([`summary`]).
+    let mut sum = summary::Summary::default();
+    let (shipped, room) = report(&root, &cfg, &c, &unshipped, &tests, &mut sum);
     let mut failed = false;
     if let Some(f) = floor {
         let fig = Figures::new(&cfg.floor.checked, &cfg.floor.path);
@@ -8006,8 +8021,10 @@ fn main() {
         if let Some(name) = fig.missing(&head.floor) {
             usage(format!("{}: want a {name} figure", f.display()));
         }
-        let (mut ok, report) = fig.check_with_room(&shipped, &head.floor, &room);
-        print!("{report}");
+        let (mut ok, mut floor_lines) = fig.verdicts_with_room(&shipped, &head.floor, &room);
+        for v in &floor_lines {
+            println!("{v}");
+        }
         if let Some(b) = &cfg.badge {
             ok &= check_badge(&root, &b.path, &cfg.floor.path, &head.floor);
         }
@@ -8018,12 +8035,17 @@ fn main() {
                     let base = fig
                         .for_base(cfg.floor.renamed_from.as_deref())
                         .read(&text, &format!("{rev}:{path}"));
-                    let (lowering_ok, report) = fig.lowering(&head, &base);
-                    print!("{report}");
+                    let (lowering_ok, verdicts) = fig.lowering_verdicts(&head, &base);
+                    for v in &verdicts {
+                        println!("{v}");
+                    }
+                    floor_lines.extend(verdicts);
                     ok &= lowering_ok;
                 }
                 Ok((path, None)) => {
-                    println!("ok coverage floor: {rev} has no {path} to compare with")
+                    let line = format!("ok coverage floor: {rev} has no {path} to compare with");
+                    println!("{line}");
+                    floor_lines.push(line);
                 }
                 Err(e) => {
                     eprintln!("FAIL coverage floor: {e}");
@@ -8031,10 +8053,11 @@ fn main() {
                 }
             }
         }
+        sum.floor = Some(floor_lines);
         failed |= !ok;
     }
     if let Some(s) = stats {
-        failed |= !check_rlimit(
+        let (ok, headroom) = check_rlimit(
             &root,
             &cfg,
             &crates,
@@ -8043,6 +8066,14 @@ fn main() {
             &c,
             base.as_ref(),
         );
+        sum.headroom = Some(headroom);
+        failed |= !ok;
+    }
+    // After the rest of the output, whatever the floor and the headroom
+    // gave, and with no bearing on the exit status.
+    if summary {
+        sum.failed = failed;
+        print!("{}", sum.render(std::env::consts::ARCH));
     }
     if failed {
         std::process::exit(1);
@@ -8722,6 +8753,7 @@ fn report(
     c: &Counter,
     unshipped: &[String],
     tests: &std::collections::BTreeSet<String>,
+    sum: &mut summary::Summary,
 ) -> (Floor, Floor) {
     let room = (cfg.floor.room_functions, cfg.floor.room_lines);
     let mut total = Tally::default();
@@ -8732,15 +8764,23 @@ fn report(
             shipped.add(t);
         }
     }
+    // Each table's header and the row `--summary` quotes: `shipped`, or
+    // in a ledger table of one crate, which has none, that crate's row;
+    // empty for a ledger table that counted no crate.
+    let mut quote = |header: &str, row: String| {
+        sum.tables.push(summary::Table {
+            header: header.to_owned(),
+            row,
+        });
+    };
     let Some(l) = &cfg.ledger else {
-        println!(
-            "crate\tverified\ttrusted\tdischarged\toutside\tverified%\tchecked%\tlines verified\tlines trusted\tlines discharged\tlines outside\tlines verified%\tlines checked%\tghost"
-        );
+        let header = "crate\tverified\ttrusted\tdischarged\toutside\tverified%\tchecked%\tlines verified\tlines trusted\tlines discharged\tlines outside\tlines verified%\tlines checked%\tghost";
+        println!("{header}");
         for (k, t) in &c.tallies {
             print_row(k, t);
         }
         print_row("total", &total);
-        print_row("shipped", &shipped);
+        quote(header, print_row("shipped", &shipped));
         print_assumed(&c.assumed, c.assumed.len());
         fail_on_errors(c.errors);
         return (
@@ -8749,16 +8789,17 @@ fn report(
         );
     };
     let several = c.tallies.len() > 1;
-    println!(
-        "crate\tverified\ttrusted\toutside\tverified%\tlines verified\tlines trusted\tlines outside\tlines verified%\tghost"
-    );
+    let header = "crate\tverified\ttrusted\toutside\tverified%\tlines verified\tlines trusted\tlines outside\tlines verified%\tghost";
+    println!("{header}");
+    let mut row = String::new();
     for (k, t) in &c.tallies {
-        print_ledger_row(k, t);
+        row = print_ledger_row(k, t);
     }
     if several {
         print_ledger_row("total", &total);
-        print_ledger_row("shipped", &shipped);
+        row = print_ledger_row("shipped", &shipped);
     }
+    quote(header, row);
     fail_on_errors(c.errors);
     let premises = ledger::Premises {
         isla: l
@@ -8784,14 +8825,14 @@ fn report(
     for w in &warnings {
         eprintln!("warning: {w}");
     }
-    println!(
-        "crate\tverified+discharged\tdischarged\tpartly checked\tverified+discharged%\tlines verified+discharged\tlines discharged\tlines partly checked\tlines verified+discharged%"
-    );
+    let header = "crate\tverified+discharged\tdischarged\tpartly checked\tverified+discharged%\tlines verified+discharged\tlines discharged\tlines partly checked\tlines verified+discharged%";
+    println!("{header}");
     let mut total_checked = ledger::Checked::default();
     let mut shipped_checked = ledger::Checked::default();
+    let mut row = String::new();
     for (k, t) in &c.tallies {
         let ch = checked.get(k).copied().unwrap_or_default();
-        print_combined_row(k, t, &ch);
+        row = print_combined_row(k, t, &ch);
         total_checked.add(&ch);
         if !unshipped.contains(k) {
             shipped_checked.add(&ch);
@@ -8799,8 +8840,9 @@ fn report(
     }
     if several {
         print_combined_row("total", &total, &total_checked);
-        print_combined_row("shipped", &shipped, &shipped_checked);
+        row = print_combined_row("shipped", &shipped, &shipped_checked);
     }
+    quote(header, row);
     print_assumed(&c.assumed, assumed_seams);
     if !errors.is_empty() {
         for e in &errors {
@@ -8832,11 +8874,11 @@ fn print_assumed(fns: &[String], seams: usize) {
 
 /// One row of the ledger back end's first table: the classes Verus sees,
 /// without the Kani marker's discharged column.
-fn print_ledger_row(name: &str, t: &Tally) {
+fn print_ledger_row(name: &str, t: &Tally) -> String {
     let fns: usize = t.fns.iter().sum();
     let lines: usize = t.lines.iter().sum();
     let [v, tr, o] = [Class::Verified, Class::Trusted, Class::Outside].map(|c| c as usize);
-    println!(
+    let row = format!(
         "{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         t.fns[v],
         t.fns[tr],
@@ -8848,16 +8890,18 @@ fn print_ledger_row(name: &str, t: &Tally) {
         pct(t.lines[v], lines),
         t.ghost
     );
+    println!("{row}");
+    row
 }
 
 /// One row of the ledger back end's combined table: verified and
 /// discharged, discharged, partly checked, and the combined share.
-fn print_combined_row(name: &str, t: &Tally, c: &ledger::Checked) {
+fn print_combined_row(name: &str, t: &Tally, c: &ledger::Checked) -> String {
     let fns: usize = t.fns.iter().sum();
     let lines: usize = t.lines.iter().sum();
     let v = Class::Verified as usize;
     let (vf, vl) = (t.fns[v] + c.discharged.0, t.lines[v] + c.discharged.1);
-    println!(
+    let row = format!(
         "{name}\t{vf}\t{}\t{}\t{}\t{vl}\t{}\t{}\t{}",
         c.discharged.0,
         c.partly.0,
@@ -8866,6 +8910,8 @@ fn print_combined_row(name: &str, t: &Tally, c: &ledger::Checked) {
         c.partly.1,
         pct(vl, lines),
     );
+    println!("{row}");
+    row
 }
 
 /// The headroom check ([`rlimit`]): reads Verus's statistics from
@@ -8876,7 +8922,8 @@ fn print_combined_row(name: &str, t: &Tally, c: &ledger::Checked) {
 /// ([`rlimit::check_covered`]).
 /// `dirs` are the crates' directories, whose base sources [`base_limits`]
 /// reads; `c` holds the head's limits and every function Verus checks
-/// ([`Counter::verus_fns`]). Whether it passes.
+/// ([`Counter::verus_fns`]). Whether it passes, and the headroom line
+/// with the largest shares' lines, for `--summary`.
 fn check_rlimit(
     root: &Path,
     cfg: &Config,
@@ -8885,7 +8932,7 @@ fn check_rlimit(
     crates: &[String],
     c: &Counter,
     base: Option<&Base>,
-) -> bool {
+) -> (bool, (String, Vec<String>)) {
     let limits = &c.limits;
     let list = cfg.rlimit.path.as_str();
     let fail = |e: String| -> ! {
@@ -8909,6 +8956,14 @@ fn check_rlimit(
     let shares = rlimit::shares(&stats, crates, limits)
         .unwrap_or_else(|e| fail(e.join("\nFAIL rlimit headroom: ")));
     let (mut ok, report) = rlimit::check(&shares, &head, 15, list);
+    let headroom = (
+        rlimit::headroom_line(ok, shares.len(), head.max_share),
+        shares
+            .iter()
+            .take(summary::TOP)
+            .map(rlimit::share_line)
+            .collect(),
+    );
     ok &= covered;
     print!("{report}");
     if let Some(b) = base {
@@ -8933,7 +8988,7 @@ fn check_rlimit(
         print!("{report}");
         ok &= kept;
     }
-    ok
+    (ok, headroom)
 }
 
 /// The `#[verifier::rlimit]` limits of `rev`'s sources of the crates in
@@ -9072,7 +9127,7 @@ fn shares(t: &Tally, ledger: (usize, usize), room: (usize, usize)) -> Floor {
 /// One row of the table. `verified%` is the share Verus checks;
 /// `checked%` adds the functions Kani discharges, which hold on the
 /// bounded inputs their records name.
-fn print_row(name: &str, t: &Tally) {
+fn print_row(name: &str, t: &Tally) -> String {
     let fns: usize = t.fns.iter().sum();
     let lines: usize = t.lines.iter().sum();
     let [v, tr, o, d] = [
@@ -9082,7 +9137,7 @@ fn print_row(name: &str, t: &Tally) {
         Class::Discharged,
     ]
     .map(|c| c as usize);
-    println!(
+    let row = format!(
         "{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         t.fns[v],
         t.fns[tr],
@@ -9098,6 +9153,8 @@ fn print_row(name: &str, t: &Tally) {
         pct(t.lines[v] + t.lines[d], lines),
         t.ghost
     );
+    println!("{row}");
+    row
 }
 
 /// The object name of `path` in `rev`, with `path` relative to ROOT (the
@@ -9367,11 +9424,14 @@ impl Figures {
     /// set lower with a `lowered FIGURE P REASON` line naming that figure and
     /// value that the base's file does not already have, so lowering the floor
     /// is never silent and an old reason never covers a new drop. A figure
-    /// the base does not give is not compared.
-    fn lowering(&self, head: &FloorFile, base: &FloorFile) -> (bool, String) {
+    /// the base does not give is not compared. One verdict per figure
+    /// compared, without its newline: a verdict holds `[floor] path`,
+    /// which may hold a line break, so the verdicts are kept apart rather
+    /// than read back from the log's lines (`--summary`).
+    fn lowering_verdicts(&self, head: &FloorFile, base: &FloorFile) -> (bool, Vec<String>) {
         let file = &self.file;
         let mut ok = true;
-        let mut report = String::new();
+        let mut verdicts = Vec::new();
         for (k, name) in self.names.iter().enumerate() {
             let (Some(h), Some(b)) = (head.floor.0[k], base.floor.0[k]) else {
                 continue;
@@ -9383,22 +9443,29 @@ impl Figures {
                 key == name && *v == h && !base.lowered.iter().any(|(bk, bv)| bk == key && bv == v)
             });
             if explained {
-                report += &format!(
-                    "ok coverage floor: {name} lowered from {}% to {}%, with a reason\n",
+                verdicts.push(format!(
+                    "ok coverage floor: {name} lowered from {}% to {}%, with a reason",
                     shown(b),
                     shown(h)
-                );
+                ));
             } else {
                 ok = false;
-                report += &format!(
-                    "FAIL coverage floor: {file} lowers {name} from {}% to {}% with no `lowered {name} {} <reason>` line\n",
+                verdicts.push(format!(
+                    "FAIL coverage floor: {file} lowers {name} from {}% to {}% with no `lowered {name} {} <reason>` line",
                     shown(b),
                     shown(h),
                     shown(h)
-                );
+                ));
             }
         }
-        (ok, report)
+        (ok, verdicts)
+    }
+
+    /// [`Figures::lowering_verdicts`] as the log prints them.
+    #[cfg(test)]
+    fn lowering(&self, head: &FloorFile, base: &FloorFile) -> (bool, String) {
+        let (ok, verdicts) = self.lowering_verdicts(head, base);
+        (ok, log_of(&verdicts))
     }
 
     /// Whether `got` meets `want`, with one line per figure `want` gives
@@ -9413,11 +9480,13 @@ impl Figures {
     /// (the share with `[floor]`'s room for unverified code, #100) rather
     /// than `got`'s: a share above its floor names `room`'s figure to
     /// record where that is above the floor, and no raise where it is not.
-    /// Whether the run passes is `got`'s alone.
-    fn check_with_room(&self, got: &Floor, want: &Floor, room: &Floor) -> (bool, String) {
+    /// Whether the run passes is `got`'s alone. The verdicts are kept
+    /// apart, without their newlines, as [`Figures::lowering_verdicts`]'s
+    /// are.
+    fn verdicts_with_room(&self, got: &Floor, want: &Floor, room: &Floor) -> (bool, Vec<String>) {
         let file = &self.file;
         let mut ok = true;
-        let mut report = String::new();
+        let mut verdicts = Vec::new();
         for (k, name) in self.names.iter().enumerate() {
             let (Some(g), Some(w)) = (got.0[k], want.0[k]) else {
                 continue;
@@ -9426,34 +9495,52 @@ impl Figures {
             let what = MEANING[k];
             if g < w {
                 ok = false;
-                report += &format!(
-                    "FAIL coverage floor: {name} {what} {}%, below the floor's {}%\n",
+                verdicts.push(format!(
+                    "FAIL coverage floor: {name} {what} {}%, below the floor's {}%",
                     shown(g),
                     shown(w)
-                );
+                ));
             } else if g > w && r > w {
-                report += &format!(
-                    "ok coverage floor: {name} {what} {}%, above the floor's {}%; raise {file} to `{name} {}`\n",
+                verdicts.push(format!(
+                    "ok coverage floor: {name} {what} {}%, above the floor's {}%; raise {file} to `{name} {}`",
                     shown(g),
                     shown(w),
                     shown(r)
-                );
+                ));
             } else if g > w {
-                report += &format!(
-                    "ok coverage floor: {name} {what} {}%, above the floor's {}% but within [floor]'s room for unverified code ({}%): no raise\n",
+                verdicts.push(format!(
+                    "ok coverage floor: {name} {what} {}%, above the floor's {}% but within [floor]'s room for unverified code ({}%): no raise",
                     shown(g),
                     shown(w),
                     shown(r)
-                );
+                ));
             } else {
-                report += &format!(
-                    "ok coverage floor: {name} {what} {}%, at the floor\n",
+                verdicts.push(format!(
+                    "ok coverage floor: {name} {what} {}%, at the floor",
                     shown(g)
-                );
+                ));
             }
         }
-        (ok, report)
+        (ok, verdicts)
     }
+
+    /// [`Figures::verdicts_with_room`] as the log prints them.
+    #[cfg(test)]
+    fn check_with_room(&self, got: &Floor, want: &Floor, room: &Floor) -> (bool, String) {
+        let (ok, verdicts) = self.verdicts_with_room(got, want, room);
+        (ok, log_of(&verdicts))
+    }
+}
+
+/// Verdicts as the log prints them: each on a line of its own.
+#[cfg(test)]
+fn log_of(verdicts: &[String]) -> String {
+    let mut log = String::new();
+    for v in verdicts {
+        log += v;
+        log += "\n";
+    }
+    log
 }
 
 /// The one coverage badge line FLOOR's `functions` and `lines` figures
@@ -12094,6 +12181,14 @@ use plain::verus as w;
             })
         );
         assert_eq!(parse(&[]), Ok(Args::default()));
+        assert_eq!(
+            parse(&["--summary", "--rlimit", "s.json"]),
+            Ok(Args {
+                summary: true,
+                stats: Some("s.json".into()),
+                ..Args::default()
+            })
+        );
         for help in ["--help", "-h"] {
             assert_eq!(
                 parse(&[help]),
@@ -12147,6 +12242,7 @@ use plain::verus as w;
             (&["--badge", "--no-base"][..], "--badge prints"),
             (&["--list", "--badge"][..], "--badge prints"),
             (&["--badge", "--rlimit", "s.json"][..], "--badge prints"),
+            (&["--badge", "--summary"][..], "--badge prints"),
         ] {
             let got = parse(args).unwrap_err();
             assert!(

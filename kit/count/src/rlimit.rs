@@ -330,22 +330,36 @@ pub fn check(shares: &[Share], file: &RlimitFile, top: usize, list: &str) -> (bo
             );
         }
     }
-    report += &format!(
-        "{} rlimit headroom: {} functions, max-share {}%; the largest shares:\n",
-        if ok { "ok" } else { "FAIL" },
-        shares.len(),
-        pct(file.max_share)
-    );
+    report += &headroom_line(ok, shares.len(), file.max_share);
+    report += "\n";
     for s in shares.iter().take(top) {
-        report += &format!(
-            "  {:>5}%  {:>10} of {:>10}  {}\n",
-            pct(s.tenths),
-            s.used,
-            s.limit,
-            s.name
-        );
+        report += &share_line(s);
+        report += "\n";
     }
     (ok, report)
+}
+
+/// The line [`check`] ends its verdicts with, before the largest shares:
+/// whether every share passed, how many functions there are, and
+/// `max-share` (in tenths of a percent).
+pub fn headroom_line(ok: bool, functions: usize, max_share: u32) -> String {
+    format!(
+        "{} rlimit headroom: {functions} functions, max-share {}%; the largest shares:",
+        if ok { "ok" } else { "FAIL" },
+        crate::shown(max_share)
+    )
+}
+
+/// One of the largest shares under [`headroom_line`]: the share, the
+/// rlimit used and allowed, and the function's name.
+pub fn share_line(s: &Share) -> String {
+    format!(
+        "  {:>5}%  {:>10} of {:>10}  {}",
+        crate::shown(s.tenths),
+        s.used,
+        s.limit,
+        s.name
+    )
 }
 
 /// Whether the statistics cover each of `crates`, with a line for each

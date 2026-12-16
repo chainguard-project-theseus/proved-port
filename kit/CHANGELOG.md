@@ -13,6 +13,38 @@ it as `tag vX.Y.Z`. The deps agent's kit entry
 notes say, it ends with `make verus-headers`, taking the kit's text
 where it reports drift.
 
+## 0.4.14
+
+### Changes
+
+- The counter's `--summary` (#287) ends its output with the figures a
+  proof pull request quotes, as Markdown between a `::sandbox-summary::`
+  line and an `::end-sandbox-summary::` line, which Chainguard Checks
+  shows as the check's summary on the pull request. Under a heading
+  that names the machine's architecture it holds the header row and the
+  `shipped` row of each table the run printed (with `[ledger]`, each
+  table under its own header; one crate's row where a `[ledger]` table
+  has no `shipped` row), each coverage floor line, and the rlimit
+  headroom line with `max-share` and the three largest shares. A part
+  the run did not check, or a table with no row, is named, and the last
+  line gives the counter's exit status. What it quotes stays on its line
+  and in its cell: a control character (a tab, a line break, in a
+  crate's name or in `[floor] path`) is written as its escape (`\t`,
+  `\n`), and in a table a `\` or `|` is escaped too. It comes on every
+  run that reaches its end, passed or failed, and changes no exit
+  status; a run that stops earlier prints none. `make verus` and `make
+  verus-count` pass it while `VERUS_SUMMARY` is non-empty, its default.
+
+### Porting notes
+
+1. Nothing to change. The verus checks show the summary once the pin
+   moves; the proofs step of `verus.yaml` and its header stay as they
+   are. A port that wants no summary sets `VERUS_SUMMARY =` in its
+   Makefile.
+2. Optional: a port whose verus check prints such a summary with a
+   script of its own can drop that script and run `make verus` as the
+   template's proofs step does.
+
 ## 0.4.13
 
 ### Changes

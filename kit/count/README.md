@@ -13,7 +13,7 @@ end added; `src/main.rs`'s module documentation states every rule.
 
 ```sh
 cargo build --locked --release
-verus-count [--config FILE] [--list] [--floor FILE [--base-rev REV | --no-base]] [--rlimit STATS] ROOT
+verus-count [--config FILE] [--list] [--floor FILE [--base-rev REV | --no-base]] [--rlimit STATS] [--summary] ROOT
 verus-count [--config FILE] --badge ROOT
 ```
 
@@ -53,6 +53,31 @@ argument, since it checks nothing. `--badge` prints the coverage badge line (The
 figures in ROOT's `[floor] path`, and takes no checking option. An
 unknown option or a second ROOT fails the run (exit 2), so a misspelt
 `--flor` cannot leave the floor unchecked.
+
+`--summary` ends the output with the figures a proof pull request
+quotes, as Markdown between a `::sandbox-summary::` line and an
+`::end-sandbox-summary::` line, which Chainguard Checks shows as the
+check's summary on the pull request, above the end of its log. Under a
+heading that names the machine's architecture (`### Verus figures,
+x86_64`), it holds the header row and the `shipped` row of each table
+the run printed, as Markdown tables (with `[ledger]` two, each under its
+own header; a `[ledger]` table of one crate has no `shipped` row, and
+gives that crate's row), each coverage floor line, and the rlimit
+headroom line with `max-share` followed by the three largest shares in
+a code block. A part the run did not check is named instead (no
+`--floor`, no `--rlimit`), and so is a table with no row (a `[ledger]`
+run that counted no crate). What the block quotes stays on its line
+and in its cell: a control character (a tab, a line break) is written
+as its escape (`\t`, `\n`), and in a table a `\` or `|` is escaped too,
+so a crate's name cannot move a figure out from under its header. The
+last line gives the counter's exit status, so a check the block does
+not quote (the badge, a ratchet against the base) cannot fail behind
+lines that all read `ok`. The block comes on every run that reaches
+its end, whether the floor or the headroom passed or failed, and
+changes no exit status. A run that stops earlier (a proof that failed, so `make
+verus` never ran the counter; a file that did not parse; an error that
+exits 2) prints none, and its log says why. `make verus` and `make
+verus-count` pass it unless the port empties `VERUS_SUMMARY`.
 
 ## Configuration
 
