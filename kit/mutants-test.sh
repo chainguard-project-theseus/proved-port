@@ -36,7 +36,9 @@
 #     `;` and blanks alone, a check that refuses the unmutated copy on
 #     its second control run (a PASS check left a file in
 #     CARGO_TARGET_DIR, also one the KILL check uses up as it refuses,
-#     and a check that passes and refuses by turns), a KILL check that
+#     and a check that passes and refuses by turns; with two jobs, a
+#     check that refuses on the copy of the job that runs it, before the
+#     state another job's PASS check leaves), a KILL check that
 #     refuses the unmutated copy too, from a file it left as it refused,
 #     a PASS check that refuses the unmutated copy, run again before
 #     the KILL check that refused,
@@ -233,6 +235,10 @@ toggle:
 sticky:
 	if grep -q STICKY src/a.rs; then mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/stuck"; exit 1; fi
 	test ! -e "$$CARGO_TARGET_DIR/stuck"
+leave:
+	mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/left"
+needleft:
+	if [ ! -e "$$CARGO_TARGET_DIR/left" ]; then mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/left"; exit 1; fi
 nestswap:
 	test -f nest/cache
 	mv nest nest.gone && mkdir nest && ln -s ../Makefile nest/cache
@@ -488,6 +494,9 @@ theorem TOGGLE tg1
 row TOGGLE tg1 src/a.rs 'fn one' 'fn one /* harmless */' 'make toggle'
 theorem STICKY sk1
 row STICKY sk1 src/a.rs 'fn one' 'fn one /* STICKY */' 'make sticky'
+theorem JOBSTATE js1 js2
+row JOBSTATE js1 src/a.rs 'fn one' 'fn one /* harmless */' 'equivalent: a comment' 'make leave'
+row JOBSTATE js2 src/a.rs 'fn two' 'fn two /* harmless */' 'make needleft'
 mkdir "$tmp/nestout"
 printf 'keep\n' > "$tmp/nestout/cache"
 ln -s "$tmp/nestout" nest
@@ -677,6 +686,22 @@ one TOGGLE 2 'control: make toggle passes' "mutants: make toggle $again"
 # A KILL check that refuses the mutant and leaves state outside the copy
 # that makes it refuse the unmutated copy too: no kill.
 one STICKY 1 'BAD verus/mutants/STICKY.tsv:1 STICKY/sk1: make sticky refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): (no error line)'
+# A KILL check that passes only once a PASS check of another mutant left
+# a file in CARGO_TARGET_DIR, and leaves it as it refuses: in one job it
+# passes after its control run there, so the comment survives; with two
+# jobs the second copy, which runs only that mutant, runs its own
+# control, where it refuses, so no worker credits the comment with a kill
+# its confirmation, in the state the refusal left, would pass.
+one JOBSTATE 1 'EQUIVALENT JOBSTATE/js1: a comment' 'SURVIVED JOBSTATE/js2 by make needleft: it passed'
+set +e
+got=$(MUTANTS_JOBS=2 sh "$mut" verus/mutants/JOBSTATE.tsv 2>&1)
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || fail "JOBSTATE, two jobs: got = exit $rc, want = 2: $got"
+printf '%s\n' "$got" | grep -qxF 'control: make leave passes' || fail "JOBSTATE, two jobs: no control line of the first job: $got"
+printf '%s\n' "$got" | grep -qxF 'mutants: make needleft fails on the unmutated copy of job 2: (no error line)' ||
+	fail "JOBSTATE, two jobs: no control failure of the second job: $got"
+! printf '%s\n' "$got" | grep -q '^KILLED' || fail "JOBSTATE, two jobs: a mutant was killed: $got"
 # A KILL check that leaves state outside the copy as it refuses: the
 # PASS check run again before it refuses the unmutated copy, so the
 # kill is not confirmed.

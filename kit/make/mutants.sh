@@ -93,11 +93,13 @@
 # that fails exits 2), checked out as a checkout writes it (not git
 # archive's export-ignore or export-subst), to a directory under
 # MUTANTS_WORK (default
-# mktemp's, TMPDIR or /tmp), runs each distinct check of the selected
-# mutants once on the unmutated copy (each must pass, else exit 2), then
-# each once more, in the same order (each must pass again, else exit 2:
-# a check whose answer turns on state an earlier run left outside the
-# copy would make kills that are not the mutant's), then
+# mktemp's, TMPDIR or /tmp), one copy for each job (MUTANTS_JOBS). On
+# each copy it runs each distinct check of the mutants that copy's job
+# takes once, unmutated (each must pass, else exit 2), then each once
+# more, in the same order (each must pass again, else exit 2: a check
+# whose answer turns on state an earlier run left outside the copy
+# would make kills that are not the mutant's; each copy does it, as
+# each keeps its own state), then
 # for each mutant: applies its edits, fails it when a FROM does not
 # occur as stated, an edit changes nothing or its edits together leave
 # every file as it was, runs PASS and then KILL, each check under its
@@ -923,50 +925,91 @@ copy() {
 	printf '%s\n' "$_c"
 }
 
-if [ "$nidx" -gt 0 ]; then
-	echo "mutants: at $head: $nidx mutants of $nlists lists"
-	c1=$(copy 1) || { echo "mutants: cannot copy the tree" >&2; exit 2; }
-	# Each distinct check, once on the unmutated copy, with no limit:
-	# the first build is the long one, and the check's own timeout holds.
-	# Then each once more, in the same order, after all of them ran: a
-	# check whose answer turns on what an earlier passing run left
-	# outside the copy (in CARGO_TARGET_DIR, which worker 1 goes on
-	# with, or elsewhere) would refuse a mutant it never read, and its
-	# confirmation right after, in the state that refusal left, could
-	# pass. Such a check fails here, before any mutant.
+# control J: on copy J, which worker J goes on with, each distinct check
+# of the mutants of index.J once, with no limit (the first build is the
+# long one, and the check's own timeout holds), then each once more, in
+# the same order, after all of them ran; each must pass both times, else
+# exit 2. Each copy runs its own, in its own CARGO_TARGET_DIR: a check
+# whose answer turns on what an earlier passing run left outside the
+# copy (there, or elsewhere) would refuse a mutant it never read, and
+# its confirmation right after, in the state that refusal left, could
+# pass. Such a check fails here, before any mutant of its copy, also in
+# a copy whose worker never ran another's check.
+control() {
+	_j=$1
+	_on="the unmutated copy"
+	[ "$jobs" -eq 1 ] || _on="the unmutated copy of job $_j"
+	_c=$(copy "$_j") || { echo "mutants: cannot copy the tree" >&2; exit 2; }
 	while IFS="$us" read -r _ _ _ _ ckill cpass _; do
 		case $ckill in equivalent:*) ;; *) printf '%s\n' "$ckill" ;; esac
 		[ -z "$cpass" ] || passes "$cpass"
-	done < "$tmp/index" | awk '!seen[$0]++' > "$tmp/checks"
+	done < "$tmp/index.$_j" | awk '!seen[$0]++' > "$tmp/checks.$_j"
 	for round in 1 2; do
 		while IFS= read -r ch; do
-			CARGO_TARGET_DIR=$c1/target _tmo=0 run "$c1/tree" "$ch" "$tmp/control.log"
+			CARGO_TARGET_DIR=$_c/target _tmo=0 run "$_c/tree" "$ch" "$tmp/control.log.$_j"
 			rc=$?
 			if [ "$round" -eq 2 ] && [ "$rc" -ne 0 ]; then
 				if [ "$rc" -eq 5 ]; then
 					why="runs no test"
 				else
-					why="fails: $(first "$tmp/control.log" "$ch")"
+					why="fails: $(first "$tmp/control.log.$_j" "$ch")"
 				fi
-				echo "mutants: $ch passes on the unmutated copy, but run there again, after each check ran once, it $why: a check gives one answer on one tree, else a kill it confirms may not be the mutant's (state it or another check keeps outside the copy?)" >&2
-				tail -n 40 "$tmp/control.log" >&2
+				echo "mutants: $ch passes on $_on, but run there again, after each check ran once, it $why: a check gives one answer on one tree, else a kill it confirms may not be the mutant's (state it or another check keeps outside the copy?)" >&2
+				tail -n 40 "$tmp/control.log.$_j" >&2
 				exit 2
 			fi
 			if [ "$rc" -eq 5 ]; then
-				echo "mutants: $ch runs no test on the unmutated copy (its filter matches none?)" >&2
+				echo "mutants: $ch runs no test on $_on (its filter matches none?)" >&2
 				exit 2
 			fi
 			if [ "$rc" -ne 0 ]; then
-				echo "mutants: $ch fails on the unmutated copy: $(first "$tmp/control.log" "$ch")" >&2
-				tail -n 40 "$tmp/control.log" >&2
+				echo "mutants: $ch fails on $_on: $(first "$tmp/control.log.$_j" "$ch")" >&2
+				tail -n 40 "$tmp/control.log.$_j" >&2
 				exit 2
 			fi
 			[ "$round" -eq 2 ] || echo "control: $ch passes"
 			# What a check wrote into the tree goes before the next one.
-			clean "$c1/tree" "$c1/state" || { echo "mutants: cannot put the copy back after the control run of $ch" >&2; exit 2; }
-		done < "$tmp/checks"
+			clean "$_c/tree" "$_c/state" || { echo "mutants: cannot put the copy back after the control run of $ch" >&2; exit 2; }
+		done < "$tmp/checks.$_j"
 	done
-	[ ! -s "$tmp/checks" ] || echo "control: each check passes again, run after all of them"
+}
+
+if [ "$nidx" -gt 0 ]; then
+	echo "mutants: at $head: $nidx mutants of $nlists lists"
+	awk -F "$us" -v j="$jobs" -v t="$tmp" '{ i++; print > (t "/index." ((i - 1) % j + 1)) }' "$tmp/index"
+	if [ "$jobs" -eq 1 ]; then
+		control 1
+	else
+		# One control a copy, side by side as the workers run; each
+		# copy's lines wait until all have ended, a line that several
+		# print comes once, and a failure in any copy stops the run.
+		w=1
+		while [ "$w" -le "$jobs" ]; do
+			if [ -s "$tmp/index.$w" ]; then
+				control "$w" > "$tmp/control.out.$w" 2> "$tmp/control.err.$w" &
+				pids="$pids $!"
+			fi
+			w=$((w + 1))
+		done
+		failed=
+		for p in $pids; do wait "$p" || failed=1; done
+		# Ended: none of these IDs is a control any more.
+		pids=
+		w=1
+		while [ "$w" -le "$jobs" ]; do
+			[ ! -f "$tmp/control.out.$w" ] || cat "$tmp/control.out.$w"
+			w=$((w + 1))
+		done | awk '!seen[$0]++'
+		if [ -n "$failed" ]; then
+			w=1
+			while [ "$w" -le "$jobs" ]; do
+				[ ! -s "$tmp/control.err.$w" ] || cat "$tmp/control.err.$w" >&2
+				w=$((w + 1))
+			done
+			exit 2
+		fi
+	fi
+	[ -z "$(cat "$tmp"/checks.*)" ] || echo "control: each check passes again, run after all of them"
 fi
 
 # fresh: in worker, before each check of a mutant but its first, the
@@ -1090,7 +1133,6 @@ worker() {
 }
 
 if [ "$nidx" -gt 0 ]; then
-	awk -F "$us" -v j="$jobs" -v t="$tmp" '{ i++; print > (t "/index." ((i - 1) % j + 1)) }' "$tmp/index"
 	pids=
 	w=1
 	while [ "$w" -le "$jobs" ]; do

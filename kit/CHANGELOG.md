@@ -55,11 +55,12 @@ where it reports drift.
   names checks the mutant must pass first (a PASS that names none is
   BAD), and an equivalent mutant
   with no PASS must pass its list's KILL checks (BAD when the list has
-  none). The runner checks the tracked tree out to a copy, runs each
-  distinct check once on the unmutated copy, then each once more after
-  all of them ran (exit 2 if one fails either time: a check whose
-  answer turns on state an earlier run left outside the copy would
-  make kills that are not the mutant's), then
+  none). The runner checks the tracked tree out to a copy, one for
+  each job, runs each distinct check of a job's mutants once on its
+  unmutated copy, then each once more after all of them ran (exit 2 if
+  one fails either time: a check whose answer turns on state an
+  earlier run left outside the copy would make kills that are not the
+  mutant's; each job's copy does it, as each keeps its own state), then
   each mutant, each of its checks on a freshly mutated copy, under
   `MUTANTS_TIMEOUT` seconds (1800), with stdin from `/dev/null`, in a
   session of its own (setsid) that is sent TERM at the limit and KILL
@@ -86,7 +87,8 @@ where it reports drift.
   only the lists a change since it touches (the list, its theorem
   file, or a file it edits; a renamed file counts under both names);
   `MUTANTS_JOBS`
-  runs mutants at once in their own copies, and
+  runs mutants at once in their own copies (each copy's control first,
+  side by side), and
   `MUTANTS_SHARD`/`MUTANTS_SHARDS` split them. `MUTANTS_BASE`,
   `MUTANTS_ARGS` (lists to run), `MUTANTS_SHARD` and `MUTANTS_SHARDS`
   choose which mutants run, and the mutants targets take them only from the command
