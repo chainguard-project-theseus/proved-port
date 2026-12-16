@@ -704,7 +704,10 @@ run() {
 	esac
 	_p=$!
 	: > "$tmp/pgid.$_p"
-	wait "$_p"
+	# The shell reports a child that a signal ended (BusyBox's timeout
+	# runs the check in place, so TERM or KILL ends the check itself)
+	# with a line such as "Terminated" on its stderr: not in the output.
+	wait "$_p" 2> /dev/null
 	_rc=$?
 	kill -KILL "-$_p" 2> /dev/null
 	rm -f "$tmp/pgid.$_p"

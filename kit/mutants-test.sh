@@ -421,9 +421,12 @@ one SURV 1 'SURVIVED SURV/s1 by verus core a: it passed' 'SURV s1 SURVIVED' \
 	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 1 survived, 0 timeouts, 0 bad, in 1 lists"
 export MUTANTS_TIMEOUT=1
 one HANG 1 'TIMEOUT HANG/h1 by test core: no answer in 1 s' 'HANG h1 TIMEOUT'
+# The shell's report of a check a signal ended stays out of the output.
+! printf '%s\n' "$got" | grep -Eq '^(Terminated|Killed)' || fail "HANG: the shell's report of the signal is in the output: $got"
 # A check that ignores TERM, with a child that ignores it too: both are
 # killed at the limit, and the runner does not wait for them.
 one STUBBORN 1 'TIMEOUT STUBBORN/sb1 by test core: no answer in 1 s' 'STUBBORN sb1 TIMEOUT'
+! printf '%s\n' "$got" | grep -Eq '^(Terminated|Killed)' || fail "STUBBORN: the shell's report of the signal is in the output: $got"
 sp=$(cat "$STUB_LOG.sleep")
 i=0
 while kill -0 "$sp" 2> /dev/null && [ "$(cut -d ' ' -f 3 "/proc/$sp/stat" 2> /dev/null)" != Z ]; do
