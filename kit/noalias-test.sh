@@ -51,7 +51,9 @@
 #     key bare, quoted, with an escape, after a `#` in a string, an
 #     include key; CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is
 #     refused, as is a run with neither CARGO_HOME nor HOME set (cargo
-#     then reads the password database's home directory). CARGO_HOME is
+#     then reads the password database's home directory), unless a
+#     configuration file found above settles it, and one whose
+#     CARGO_HOME or HOME, made absolute, holds a newline. CARGO_HOME is
 #     an empty directory of the test's, so the host's own cargo
 #     configuration does not reach the cases;
 #   - a rerun in the same target directory builds the library again and
@@ -73,8 +75,16 @@ set -eu
 # The physical path: noalias.sh walks up from it and names it in its
 # refusals, so a TMPDIR through a symlink must not change the paths the
 # cases expect.
-tmp=$(cd "$(mktemp -d)" && pwd -P)
+# mktemp runs on a line of its own, so its failure stops the test (set
+# -e) before the trap is set, and the physical path is taken only of a
+# directory it made: an empty name must never reach a cd, which several
+# shells take as staying in the current directory, or the trap's rm.
+tmp=$(mktemp -d)
+[ -n "$tmp" ] && [ -d "$tmp" ] || { echo "FAIL: mktemp -d made no directory" >&2; exit 1; }
 trap 'rm -rf "$tmp"' EXIT
+_p=$(cd "$tmp" && pwd -P)
+[ -n "$_p" ] && [ -d "$_p" ] || { echo "FAIL: no physical path for $tmp" >&2; exit 1; }
+tmp=$_p
 script=$(pwd)/kit/make/noalias.sh
 [ -f "$script" ] || { echo "FAIL: run it from the repository root (no kit/make/noalias.sh)" >&2; exit 1; }
 unset NOALIAS_CRATE NOALIAS_TYPE NOALIAS_BUILDS NOALIAS_CARGO_FLAGS NOALIAS_TARGET_DIR CARGO_TARGET_DIR \
@@ -742,6 +752,38 @@ for _c in "nohome:env -u HOME -u CARGO_HOME" "emptyhome:HOME= CARGO_HOME="; do
     || { cat "$tmp/$_n" >&2; fail "$_n: no refusal naming the unset CARGO_HOME and HOME"; }
   [ ! -d "$tmp/ww-target" ] && [ ! -s "$tmp/ww.log" ] || fail "$_n: a build ran despite the refusal"
 done
+# A configuration file found on the walk up settles the refusal, which
+# names it, without looking up the home configuration, also with neither
+# CARGO_HOME nor HOME set (not a shell error from an unset HOME).
+mkdir -p "$tmp/.cargo"
+: > "$tmp/.cargo/config.toml"
+refused ww-config-parent-nohome "$tmp/.cargo/config.toml" env -u HOME -u CARGO_HOME
+rm -r "$tmp/.cargo"
+# A CARGO_HOME, or a HOME when CARGO_HOME is unset, that holds a newline
+# (made absolute: a relative CARGO_HOME from a directory whose name holds
+# one too) is refused, rather than split into another path that misses
+# the configuration file in the real one.
+nl='
+'
+mkdir -p "$tmp/ch${nl}x" "$tmp/hm${nl}x/.cargo" "$tmp/nd${nl}x/fixture/ch"
+cp "$tmp/ww.toml" "$tmp/ch${nl}x/config.toml"
+cp "$tmp/ww.toml" "$tmp/hm${nl}x/.cargo/config.toml"
+cp "$tmp/ww.toml" "$tmp/nd${nl}x/fixture/ch/config.toml"
+cp -R "$fx/Cargo.toml" "$fx/src" "$tmp/nd${nl}x/fixture"
+for _c in cargo-home home relative; do
+  _n=ww-config-newline-$_c
+  : > "$tmp/ww.log"
+  rm -rf "$tmp/ww-target"
+  case $_c in
+    cargo-home) _v=CARGO_HOME; run "$_n" 2 CARGO_HOME="$tmp/ch${nl}x" NOALIAS_TARGET_DIR="$tmp/ww-target" ;;
+    home) _v=HOME; run "$_n" 2 env -u CARGO_HOME HOME="$tmp/hm${nl}x" NOALIAS_TARGET_DIR="$tmp/ww-target" ;;
+    relative) _v=CARGO_HOME; run "$_n" 2 RUN_DIR="$tmp/nd${nl}x/fixture" CARGO_HOME=ch NOALIAS_TARGET_DIR="$tmp/ww-target" ;;
+  esac
+  grep -qF "noalias.sh: $_v, as cargo takes it (from the physical directory when relative), holds a newline, so noalias.sh cannot tell" "$tmp/$_n" \
+    || { cat "$tmp/$_n" >&2; fail "$_n: no refusal naming the newline in $_v"; }
+  [ ! -d "$tmp/ww-target" ] && [ ! -s "$tmp/ww.log" ] || fail "$_n: a build ran despite the refusal"
+done
+rm -r "$tmp/ch${nl}x" "$tmp/hm${nl}x" "$tmp/nd${nl}x"
 # CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, and a --config of any kind.
 refused ww-config-var CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="$tmp/ww"
 refused ww-config-flag "a --config in the cargo flags of build default" \
@@ -758,7 +800,7 @@ refused ww-config-file "a --config in the cargo flags of build default" NOALIAS_
 cp "$tmp/ww.toml" "$fx/ww-rel.toml"
 refused ww-config-file-eq "a --config in the cargo flags of build b" NOALIAS_BUILDS=b NOALIAS_FLAGS_b="--config=ww-rel.toml"
 rm "$fx/ww-rel.toml"
-echo "ok with RUSTC_WORKSPACE_WRAPPER unset, a cargo configuration that could set a workspace wrapper (a configuration file here or a parent, also of the physical path through a symlink, or in CARGO_HOME (its .. dropped by name, a relative one from the directory cargo starts in) or HOME/.cargo, either file name, whatever it holds; neither CARGO_HOME nor HOME set; CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is refused, and the wrapper runs from RUSTC_WORKSPACE_WRAPPER (none when it is empty)"
+echo "ok with RUSTC_WORKSPACE_WRAPPER unset, a cargo configuration that could set a workspace wrapper (a configuration file here or a parent, also of the physical path through a symlink, or in CARGO_HOME (its .. dropped by name, a relative one from the directory cargo starts in) or HOME/.cargo, either file name, whatever it holds; neither CARGO_HOME nor HOME set, unless a file found above settles it; a CARGO_HOME or HOME that holds a newline; CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is refused, and the wrapper runs from RUSTC_WORKSPACE_WRAPPER (none when it is empty)"
 
 # An rlib alone: cargo names the IR noalias_fx-HASH.ll.
 lib no

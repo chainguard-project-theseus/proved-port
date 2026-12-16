@@ -482,7 +482,10 @@ esac
 # (CARGO_HOME=/tmp/missing/../cargo is /tmp/cargo). With HOME empty or
 # unset as well, cargo takes the account's home directory from the
 # password database, which a BusyBox guest may have no getent to read,
-# so that run is refused too.
+# so that run is refused too, as is one whose CARGO_HOME (or HOME, when
+# it is the one taken), made absolute, holds a newline. A configuration
+# file already found here or above settles the refusal, and the home
+# configuration is then not looked up.
 # lexical PATH: PATH as cargo takes it, from the physical directory when
 # it is relative, with `.` and `..` components dropped by name (`..` at
 # the root stays there).
@@ -516,13 +519,32 @@ if [ -z "${RUSTC_WORKSPACE_WRAPPER+set}" ]; then
     [ "$d" != / ] || break
     d=$(dirname "$d")
   done
-  if [ -z "$wwset" ] && [ -z "${CARGO_HOME-}" ] && [ -z "${HOME-}" ]; then
-    refuse "neither CARGO_HOME nor HOME is set (or both are empty), so cargo reads its home configuration from the account's home directory in the password database, which noalias.sh does not look up, and that configuration can set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace: set CARGO_HOME or HOME, or set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own"
+  # The home configuration, looked up only while nothing above has been
+  # found. It is refused unread when neither CARGO_HOME nor HOME is set,
+  # or when the path, made absolute, holds a newline, which lexical's awk
+  # would split into records of its own and so name another directory.
+  if [ -z "$wwset" ]; then
+    if [ -n "${CARGO_HOME-}" ]; then
+      hv=CARGO_HOME ch=$CARGO_HOME
+    elif [ -n "${HOME-}" ]; then
+      hv=HOME ch=$HOME/.cargo
+    else
+      refuse "neither CARGO_HOME nor HOME is set (or both are empty), so cargo reads its home configuration from the account's home directory in the password database, which noalias.sh does not look up, and that configuration can set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace: set CARGO_HOME or HOME, or set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own"
+    fi
+    case $ch in
+      /*) ;;
+      *) ch=$(pwd -P)/$ch ;;
+    esac
+    nl='
+'
+    case $ch in
+      *"$nl"*) refuse "$hv, as cargo takes it (from the physical directory when relative), holds a newline, so noalias.sh cannot tell whether a cargo home configuration there could set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace: set $hv to a path without one, or set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own" ;;
+    esac
+    ch=$(lexical "$ch")
+    for c in "${ch%/}/config.toml" "${ch%/}/config"; do
+      [ -n "$wwset" ] || [ ! -e "$c" ] || wwset=$c
+    done
   fi
-  ch=$(lexical "${CARGO_HOME:-$HOME/.cargo}")
-  for c in "${ch%/}/config.toml" "${ch%/}/config"; do
-    [ -n "$wwset" ] || [ ! -e "$c" ] || wwset=$c
-  done
   # The cargo flags, split into words as cargo gets them.
   for b in $builds; do
     [ -z "$wwset" ] || break

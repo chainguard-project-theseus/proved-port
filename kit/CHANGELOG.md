@@ -84,7 +84,8 @@ where it reports drift.
   starts in and its `..` dropped by name, as cargo takes it), whatever
   it holds; neither `CARGO_HOME` nor `HOME` is set (cargo then reads
   the home directory from the password database, which noalias.sh does
-  not look up); `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set; or
+  not look up); the `CARGO_HOME` or `HOME` taken, made absolute, holds
+  a newline; `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set; or
   `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>` has a `--config`. No
   port this repository holds has any of these in its own tree.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
@@ -108,7 +109,8 @@ where it reports drift.
 3. Nothing to change for the counter's lockfile moves.
 4. A port on rust-1.99 or older changes nothing for `make noalias` and
    `make lint-unsafe`, unless cargo would read a configuration file for
-   it: the port's own `.cargo/config.toml` (the template keeps one), one
+   it: the port's own `.cargo/config.toml` (each port keeps its own for
+   its code alignment pin, as the template's CONTRIBUTING.md says), one
    in a parent directory, or one in `CARGO_HOME` (by default
    `~/.cargo/config.toml`, which many developers have), or
    `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set, or `NOALIAS_CARGO_FLAGS`
