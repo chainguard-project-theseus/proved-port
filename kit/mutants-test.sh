@@ -79,7 +79,8 @@
 #     (export-ignore) is in the copy;
 #   - a check that fails on the unmutated copy exits 2, also when an
 #     earlier check reads stdin; an index git cannot read and a stash
-#     that fails exit 2;
+#     that fails exit 2, a tracked file whose time alone changed does
+#     not;
 #   - --check reports a stale line, a FILE that is a link or untracked,
 #     runs no cargo, and passes a good list;
 #   - --changed picks the lists whose list, theorem or FILE changed (a
@@ -884,6 +885,11 @@ rc=$?
 set -e
 [ "$rc" -eq 2 ] || fail "a failing stash: got = exit $rc, want = 2: $got"
 printf '%s\n' "$got" | grep -qx 'mutants: git stash create fails, so the working tree cannot be copied: fatal: no stash here' || fail "a failing stash: got = $got"
+# A tracked file whose time changed and whose text did not, which the
+# index has not seen (git stash create alone would exit 1 on it, saying
+# nothing): the run copies the tree as it does with no change.
+touch -t 200101010000 src/a.rs
+one SURV 1 'SURVIVED SURV/s1 by verus core a: it passed' 'SURV s1 SURVIVED'
 
 # A check that fails on the unmutated copy stops the run.
 theorem CONTROL c1

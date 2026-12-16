@@ -96,8 +96,8 @@
 # (`make verus-mutants-all`).
 #
 # A run copies the tracked tree (the working tree's tracked files, as
-# `git stash create` records them, or HEAD when nothing changed; a stash
-# that fails exits 2), checked out as a checkout writes it (not git
+# `git stash create` records them once the index is refreshed, or HEAD
+# when nothing changed; a stash that fails exits 2), checked out as a checkout writes it (not git
 # archive's export-ignore or export-subst), to a directory under
 # MUTANTS_WORK (default
 # mktemp's, TMPDIR or /tmp), one copy for each job (MUTANTS_JOBS). On
@@ -972,6 +972,10 @@ if [ "$nidx" -gt 0 ]; then
 	# A copy of the tracked tree as the working tree has it.
 	# An empty answer is a tree with no change; a stash that fails is no
 	# copy, and HEAD would stand in for a working tree nobody checked.
+	# The index is refreshed first, as git status would: git stash create
+	# (git 2.56.1) takes a file whose time alone changed for a change,
+	# then finds none in it and exits 1 with nothing said.
+	git update-index -q --refresh > /dev/null 2>&1 || :
 	snap=$(GIT_AUTHOR_NAME=mutants GIT_AUTHOR_EMAIL=mutants@localhost GIT_COMMITTER_NAME=mutants GIT_COMMITTER_EMAIL=mutants@localhost git stash create 2> "$tmp/stash.err") || {
 		echo "mutants: git stash create fails, so the working tree cannot be copied: $(head -n 1 "$tmp/stash.err")" >&2
 		exit 2
