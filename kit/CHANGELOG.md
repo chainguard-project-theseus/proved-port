@@ -69,20 +69,20 @@ where it reports drift.
   CARGO_ENCODED_RUSTFLAGS or a cargo configuration's rustflags is
   refused (through a `RUSTC_WORKSPACE_WRAPPER` it copies into the
   build's target directory, which runs the caller's own
-  `RUSTC_WORKSPACE_WRAPPER` environment variable, if any), rather than
-  scanning only the codegen units rustc recompiled, as is an @FILE
-  argument file it cannot read. That variable replaces a
+  `RUSTC_WORKSPACE_WRAPPER` environment variable, if any, a relative
+  path in it taken from the directory cargo starts in, as cargo takes
+  it), rather than scanning only the codegen units rustc recompiled, as
+  is an @FILE argument file it cannot read. That variable replaces a
   `build.rustc-workspace-wrapper` set in the cargo configuration, which
   would no longer run, so the IR scanned might not be the library the
-  port ships; such a run is refused before any build (a
-  `.cargo/config.toml` or `.cargo/config` in the port or a parent of
-  its physical directory, as cargo walks them, or in `CARGO_HOME`,
-  `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER`, or a `--config` in
-  `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>` that names it, as
-  `KEY=VALUE` or in the file it names). So is a run whose configuration
-  file (also after a UTF-8 byte order mark) or `--config` has an
-  `include` key, since noalias.sh does not read the files it includes. No port this
-  repository holds has either.
+  port ships. noalias.sh does not parse cargo's configuration, so with
+  `RUSTC_WORKSPACE_WRAPPER` unset a run is refused before any build
+  whenever that configuration could set it: a `.cargo/config.toml` or
+  `.cargo/config` exists in the port or a parent of its physical
+  directory, as cargo walks them, or in `CARGO_HOME`, whatever it holds;
+  `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set; or
+  `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>` has a `--config`. No
+  port this repository holds has any of these.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
   and later pass every rustc themselves,
   `--force-warn=unused_crate_dependencies` (which leaves unsafe_code's
@@ -103,9 +103,9 @@ where it reports drift.
    template's proofs step does.
 3. Nothing to change for the counter's lockfile moves.
 4. A port on rust-1.99 or older changes nothing for `make noalias` and
-   `make lint-unsafe`, unless its cargo configuration sets
-   `build.rustc-workspace-wrapper` or has an `include` key: `make
-   noalias` then refuses to run, and the port sets
+   `make lint-unsafe`, unless it has a cargo configuration file (or
+   `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>` hold a `--config`):
+   `make noalias` then refuses to run, and the port sets
    `RUSTC_WORKSPACE_WRAPPER` in the environment of `make noalias`
    instead, to that wrapper or empty for none (noalias.sh runs it inside
    its own wrapper).

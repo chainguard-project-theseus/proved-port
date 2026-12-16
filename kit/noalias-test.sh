@@ -41,12 +41,13 @@
 #     in the caller's flags (RUSTFLAGS, as -C or --codegen,
 #     CARGO_ENCODED_RUSTFLAGS, build.rustflags, an @FILE) is refused, as
 #     is an @FILE the wrapper cannot read; the caller's
-#     RUSTC_WORKSPACE_WRAPPER still runs; a build.rustc-workspace-wrapper
-#     in the cargo configuration alone (a .cargo/config.toml or
-#     .cargo/config here or in a parent of its physical path, CARGO_HOME's,
-#     CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, a --config KEY=VALUE or FILE)
-#     is refused, as is an include key in a configuration file (also after
-#     a byte order mark) or --config;
+#     RUSTC_WORKSPACE_WRAPPER still runs, a relative one from the
+#     directory cargo starts in; with RUSTC_WORKSPACE_WRAPPER unset, a
+#     cargo configuration that could set build.rustc-workspace-wrapper (a
+#     .cargo/config.toml or .cargo/config here or in a parent of its
+#     physical path, or CARGO_HOME's, whatever it holds: the key bare,
+#     quoted, with an escape, after a `#` in a string, an include key;
+#     CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is refused;
 #   - a rerun in the same target directory builds the library again and
 #     gives the same verdict;
 #   - NOALIAS_CARGO_FLAGS reach cargo: from the fixture's parent, with
@@ -520,64 +521,115 @@ grep -qF "default: rustc gets @$tmp/no-such-args (an argument file noalias.sh ca
 echo "ok an argument file the wrapper cannot read is refused"
 
 # The caller's RUSTC_WORKSPACE_WRAPPER still runs, inside noalias.sh's.
-cat > "$tmp/ww" <<EOF
+cat > "$tmp/ww" <<EOF2
 #!/bin/sh
 echo "\$CARGO_PKG_NAME" >> "$tmp/ww.log"
 exec "\$@"
-EOF
+EOF2
 chmod +x "$tmp/ww"
 run workspace-wrapper 1 RUSTC_WORKSPACE_WRAPPER="$tmp/ww"
 has workspace-wrapper "$flagged"
 grep -qx noalias-fx "$tmp/ww.log" || fail "workspace-wrapper: the caller's RUSTC_WORKSPACE_WRAPPER did not run"
 echo "ok the caller's RUSTC_WORKSPACE_WRAPPER still runs"
 
-# A workspace wrapper set only in the cargo configuration
-# (build.rustc-workspace-wrapper in the fixture's .cargo/config.toml, in
-# CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, or in a --config among the cargo
-# flags) would be replaced by noalias.sh's own, so the run is refused
-# before any build. With RUSTC_WORKSPACE_WRAPPER set to it as well,
-# which outranks the configuration for cargo too, it runs.
-mkdir -p "$fx/.cargo"
-printf '[build]\nrustc-workspace-wrapper = "%s"\n' "$tmp/ww" > "$fx/.cargo/config.toml"
+# A relative RUSTC_WORKSPACE_WRAPPER (one that holds a /) is a path from
+# the directory cargo starts in, as cargo takes it, not from the
+# workspace root rustc runs in: from the fixture's parent, with
+# --manifest-path, ./ww-rel is $tmp/ww-rel, which runs, and not the
+# fixture's own ww-rel, which logs to ww-decoy.log.
+cp "$tmp/ww" "$tmp/ww-rel"
+cat > "$fx/ww-rel" <<EOF2
+#!/bin/sh
+echo "\$CARGO_PKG_NAME" >> "$tmp/ww-decoy.log"
+exec "\$@"
+EOF2
+chmod +x "$fx/ww-rel"
 : > "$tmp/ww.log"
-run ww-config 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
-grep -q "^noalias.sh: the cargo configuration sets build.rustc-workspace-wrapper (.*/fixture/.cargo/config.toml), " "$tmp/ww-config" \
-  || { cat "$tmp/ww-config" >&2; fail "ww-config: no refusal naming the configuration file"; }
-[ ! -d "$tmp/ww-target" ] && [ ! -s "$tmp/ww.log" ] || fail "ww-config: a build ran despite the refusal"
+: > "$tmp/ww-decoy.log"
+run ww-relative 1 RUN_DIR="$tmp" NOALIAS_TARGET_DIR="$tmp/ww-rel-target" \
+  NOALIAS_CARGO_FLAGS='--manifest-path fixture/Cargo.toml' RUSTC_WORKSPACE_WRAPPER=./ww-rel
+has ww-relative "$flagged"
+grep -qx noalias-fx "$tmp/ww.log" || { cat "$tmp/ww-relative" >&2; fail "ww-relative: the wrapper in the directory cargo starts in did not run"; }
+[ ! -s "$tmp/ww-decoy.log" ] || fail "ww-relative: the workspace root's ww-rel ran in place of the caller's"
+rm "$fx/ww-rel" "$tmp/ww-rel" "$tmp/ww-decoy.log"
+rm -rf "$tmp/ww-rel-target"
+echo "ok a relative RUSTC_WORKSPACE_WRAPPER is taken from the directory cargo starts in"
+
+# A workspace wrapper the cargo configuration may set
+# (build.rustc-workspace-wrapper) would be replaced by noalias.sh's own,
+# and noalias.sh does not parse cargo's configuration, so with
+# RUSTC_WORKSPACE_WRAPPER unset the run is refused before any build
+# whenever the configuration could set it: a .cargo/config.toml or
+# .cargo/config here, in a parent of the physical path or in CARGO_HOME
+# (whatever it holds: the key bare, quoted, with an escape, after a `#`
+# in a string, in a file an include key names, or not at all),
+# CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, or a --config among the cargo
+# flags (KEY=VALUE or FILE, as the word after it or after --config=).
+# With RUSTC_WORKSPACE_WRAPPER set (to the wrapper, or empty for none),
+# which outranks the configuration for cargo too, the run goes ahead.
+# refused NAME TEXT [VAR=VALUE...]: run NAME is refused (exit 2) before
+# any build, its message naming TEXT as the configuration.
+refused() {
+  _rn=$1 _rt=$2
+  shift 2
+  : > "$tmp/ww.log"
+  rm -rf "$tmp/ww-target"
+  run "$_rn" 2 "$@" NOALIAS_TARGET_DIR="$tmp/ww-target"
+  grep -qF "noalias.sh: the cargo configuration ($_rt) can set build.rustc-workspace-wrapper, " "$tmp/$_rn" \
+    || { cat "$tmp/$_rn" >&2; fail "$_rn: no refusal naming $_rt"; }
+  [ ! -d "$tmp/ww-target" ] && [ ! -s "$tmp/ww.log" ] || fail "$_rn: a build ran despite the refusal"
+}
+printf '[build]\nrustc-workspace-wrapper = "%s"\n' "$tmp/ww" > "$tmp/ww.toml"
+printf 'include = ["%s"]\n' "$tmp/ww.toml" > "$tmp/ww-inc.toml"
+mkdir -p "$fx/.cargo"
+# config NAME: the fixture's .cargo/config.toml, one of the spellings.
+for _c in bare quoted escape hash include include-quoted include-escape include-table include-bom other empty; do
+  case $_c in
+    bare) cp "$tmp/ww.toml" "$fx/.cargo/config.toml" ;;
+    quoted) printf '[build]\n"rustc-workspace-wrapper" = "%s"\n' "$tmp/ww" > "$fx/.cargo/config.toml" ;;
+    escape)
+      printf 'build."rustc-workspace-\\u0077rapper" = "%s"\n' "$tmp/ww" > "$fx/.cargo/config.toml"
+      grep -qF 'build."rustc-workspace-\u0077rapper" = ' "$fx/.cargo/config.toml" || fail "ww-config-escape: the file does not hold the escape"
+      ;;
+    include-escape)
+      printf '"incl\\u0075de" = ["%s"]\n' "$tmp/ww.toml" > "$fx/.cargo/config.toml"
+      grep -qF '"incl\u0075de" = ' "$fx/.cargo/config.toml" || fail "ww-config-include-escape: the file does not hold the escape"
+      ;;
+    hash) printf 'build = { target-dir = "out#1", rustc-workspace-wrapper = "%s" }\n' "$tmp/ww" > "$fx/.cargo/config.toml" ;;
+    include) cp "$tmp/ww-inc.toml" "$fx/.cargo/config.toml" ;;
+    include-quoted) printf '"include" = ["%s"]\n' "$tmp/ww.toml" > "$fx/.cargo/config.toml" ;;
+    include-table) printf '[[include]]\npath = "%s"\n' "$tmp/ww.toml" > "$fx/.cargo/config.toml" ;;
+    include-bom) printf '\357\273\277include = ["%s"]\n' "$tmp/ww.toml" > "$fx/.cargo/config.toml" ;;
+    other) printf '[term]\nverbose = false\n' > "$fx/.cargo/config.toml" ;;
+    empty) : > "$fx/.cargo/config.toml" ;;
+  esac
+  refused "ww-config-$_c" "$fx/.cargo/config.toml"
+done
+# Set, the configured wrapper runs from RUSTC_WORKSPACE_WRAPPER; set
+# empty, none runs.
+cp "$tmp/ww.toml" "$fx/.cargo/config.toml"
+: > "$tmp/ww.log"
 run ww-config-env 1 NOALIAS_TARGET_DIR="$tmp/ww-target" RUSTC_WORKSPACE_WRAPPER="$tmp/ww"
 has ww-config-env "$flagged"
 grep -qx noalias-fx "$tmp/ww.log" || fail "ww-config-env: the RUSTC_WORKSPACE_WRAPPER did not run"
-rm -r "$fx/.cargo"
-run ww-config-var 2 NOALIAS_TARGET_DIR="$tmp/ww-target" CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="$tmp/ww"
-grep -q "^noalias.sh: the cargo configuration sets build.rustc-workspace-wrapper (CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER), " "$tmp/ww-config-var" \
-  || { cat "$tmp/ww-config-var" >&2; fail "ww-config-var: no refusal naming CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"; }
-run ww-config-flag 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_CARGO_FLAGS="--config build.rustc-workspace-wrapper=\"$tmp/ww\""
-grep -q "^noalias.sh: the cargo configuration sets build.rustc-workspace-wrapper (the cargo flags of build default), " "$tmp/ww-config-flag" \
-  || { cat "$tmp/ww-config-flag" >&2; fail "ww-config-flag: no refusal naming the cargo flags"; }
-# The other places cargo reads it from: the legacy name .cargo/config,
-# a parent directory's .cargo/config.toml, CARGO_HOME's config.toml or
-# config, and a file a --config names (as the word after it, or after
-# --config=, from the directory noalias.sh runs cargo in). Each is
-# refused before any build, naming the file.
-printf '[build]\nrustc-workspace-wrapper = "%s"\n' "$tmp/ww" > "$tmp/ww.toml"
-# ww_refused NAME TEXT: run NAME was refused before any build, its
-# message naming TEXT as where the wrapper is set.
-ww_refused() {
-  grep -qF "noalias.sh: the cargo configuration sets build.rustc-workspace-wrapper ($2), " "$tmp/$1" \
-    || { cat "$tmp/$1" >&2; fail "$1: no refusal naming $2"; }
-  [ ! -d "$tmp/ww-target" ] && [ ! -s "$tmp/ww.log" ] || fail "$1: a build ran despite the refusal"
-}
 : > "$tmp/ww.log"
-rm -rf "$tmp/ww-target"
+run ww-config-env-empty 1 NOALIAS_TARGET_DIR="$tmp/ww-target" RUSTC_WORKSPACE_WRAPPER=
+has ww-config-env-empty "$flagged"
+[ ! -s "$tmp/ww.log" ] || fail "ww-config-env-empty: the configured wrapper ran despite an empty RUSTC_WORKSPACE_WRAPPER"
+cp "$tmp/ww-inc.toml" "$fx/.cargo/config.toml"
+: > "$tmp/ww.log"
+run ww-include-env 1 NOALIAS_TARGET_DIR="$tmp/ww-target" RUSTC_WORKSPACE_WRAPPER="$tmp/ww"
+has ww-include-env "$flagged"
+grep -qx noalias-fx "$tmp/ww.log" || fail "ww-include-env: the RUSTC_WORKSPACE_WRAPPER did not run"
+rm -r "$fx/.cargo"
+# The legacy name, a parent directory, CARGO_HOME (both names).
 mkdir -p "$fx/.cargo"
 cp "$tmp/ww.toml" "$fx/.cargo/config"
-run ww-config-legacy 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
-ww_refused ww-config-legacy "$fx/.cargo/config"
+refused ww-config-legacy "$fx/.cargo/config"
 rm -r "$fx/.cargo"
 mkdir -p "$tmp/.cargo"
-cp "$tmp/ww.toml" "$tmp/.cargo/config.toml"
-run ww-config-parent 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
-ww_refused ww-config-parent "$tmp/.cargo/config.toml"
+: > "$tmp/.cargo/config.toml"
+refused ww-config-parent "$tmp/.cargo/config.toml"
 rm -r "$tmp/.cargo"
 # Run through a symlink ($tmp/ww-link to a copy of the fixture in
 # $tmp/ww-phys): cargo walks up from the physical directory, so the
@@ -588,61 +640,31 @@ mkdir "$tmp/ww-phys/fixture"
 cp -R "$fx/Cargo.toml" "$fx/src" "$tmp/ww-phys/fixture"
 cp "$tmp/ww.toml" "$tmp/ww-phys/.cargo/config.toml"
 ln -s "$tmp/ww-phys/fixture" "$tmp/ww-link"
-run ww-config-symlink 2 RUN_DIR="$tmp/ww-link" NOALIAS_TARGET_DIR="$tmp/ww-target"
-ww_refused ww-config-symlink "$(cd "$tmp/ww-phys" && pwd -P)/.cargo/config.toml"
+refused ww-config-symlink "$(cd "$tmp/ww-phys" && pwd -P)/.cargo/config.toml" RUN_DIR="$tmp/ww-link"
 rm -r "$tmp/ww-link" "$tmp/ww-phys"
 mkdir -p "$tmp/ch"
 cp "$tmp/ww.toml" "$tmp/ch/config.toml"
-run ww-config-home 2 NOALIAS_TARGET_DIR="$tmp/ww-target" CARGO_HOME="$tmp/ch"
-ww_refused ww-config-home "$tmp/ch/config.toml"
+refused ww-config-home "$tmp/ch/config.toml" CARGO_HOME="$tmp/ch"
 mv "$tmp/ch/config.toml" "$tmp/ch/config"
-run ww-config-home-legacy 2 NOALIAS_TARGET_DIR="$tmp/ww-target" CARGO_HOME="$tmp/ch"
-ww_refused ww-config-home-legacy "$tmp/ch/config"
+refused ww-config-home-legacy "$tmp/ch/config" CARGO_HOME="$tmp/ch"
 rm -r "$tmp/ch"
-run ww-config-file 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_CARGO_FLAGS="--config $tmp/ww.toml"
-ww_refused ww-config-file "$tmp/ww.toml, a --config in the cargo flags of build default"
+# CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, and a --config of any kind.
+refused ww-config-var CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="$tmp/ww"
+refused ww-config-flag "a --config in the cargo flags of build default" \
+  NOALIAS_CARGO_FLAGS="--config build.rustc-workspace-wrapper=\"$tmp/ww\""
+refused ww-config-flag-quoted "a --config in the cargo flags of build default" \
+  NOALIAS_CARGO_FLAGS="--config build.\"rustc-workspace-wrapper\"=\"$tmp/ww\""
+refused ww-include-flag "a --config in the cargo flags of build default" \
+  NOALIAS_CARGO_FLAGS="--config include=[\"$tmp/ww.toml\"]"
+refused ww-include-flag-quoted "a --config in the cargo flags of build default" \
+  NOALIAS_CARGO_FLAGS="--config \"include\"=[\"$tmp/ww.toml\"]"
+refused ww-config-flag-other "a --config in the cargo flags of build default" \
+  NOALIAS_CARGO_FLAGS="--config term.verbose=false"
+refused ww-config-file "a --config in the cargo flags of build default" NOALIAS_CARGO_FLAGS="--config $tmp/ww.toml"
 cp "$tmp/ww.toml" "$fx/ww-rel.toml"
-run ww-config-file-eq 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_BUILDS=b NOALIAS_FLAGS_b="--config=ww-rel.toml"
-ww_refused ww-config-file-eq "ww-rel.toml, a --config in the cargo flags of build b"
+refused ww-config-file-eq "a --config in the cargo flags of build b" NOALIAS_BUILDS=b NOALIAS_FLAGS_b="--config=ww-rel.toml"
 rm "$fx/ww-rel.toml"
-# A configuration file with an include key (the fixture's
-# .cargo/config.toml including the file that sets the wrapper, as a
-# list of paths or of tables), or a --config FILE or KEY=VALUE with one:
-# noalias.sh does not read the files they include, so those runs are
-# refused too, naming where the key is. With RUSTC_WORKSPACE_WRAPPER
-# set, which outranks the included setting for cargo too, the run is
-# not refused, and that wrapper runs.
-# ww_include NAME TEXT: run NAME was refused before any build, its
-# message naming TEXT as where the include key is.
-ww_include() {
-  grep -qF "noalias.sh: the cargo configuration has an include key ($2), " "$tmp/$1" \
-    || { cat "$tmp/$1" >&2; fail "$1: no refusal naming $2"; }
-  [ ! -d "$tmp/ww-target" ] && [ ! -s "$tmp/ww.log" ] || fail "$1: a build ran despite the refusal"
-}
-mkdir -p "$fx/.cargo"
-printf 'include = ["%s"]\n' "$tmp/ww.toml" > "$tmp/ww-inc.toml"
-cp "$tmp/ww-inc.toml" "$fx/.cargo/config.toml"
-run ww-include 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
-ww_include ww-include "$fx/.cargo/config.toml"
-printf '[[include]]\npath = "%s"\n' "$tmp/ww.toml" > "$fx/.cargo/config.toml"
-run ww-include-table 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
-ww_include ww-include-table "$fx/.cargo/config.toml"
-# After a UTF-8 byte order mark, which cargo's TOML parser skips.
-printf '\357\273\277include = ["%s"]\n' "$tmp/ww.toml" > "$fx/.cargo/config.toml"
-run ww-include-bom 2 NOALIAS_TARGET_DIR="$tmp/ww-target"
-ww_include ww-include-bom "$fx/.cargo/config.toml"
-rm -r "$fx/.cargo"
-run ww-include-file 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_CARGO_FLAGS="--config $tmp/ww-inc.toml"
-ww_include ww-include-file "$tmp/ww-inc.toml, a --config in the cargo flags of build default"
-run ww-include-flag 2 NOALIAS_TARGET_DIR="$tmp/ww-target" NOALIAS_CARGO_FLAGS="--config include=[\"$tmp/ww.toml\"]"
-ww_include ww-include-flag "the cargo flags of build default"
-mkdir -p "$fx/.cargo"
-cp "$tmp/ww-inc.toml" "$fx/.cargo/config.toml"
-run ww-include-env 1 NOALIAS_TARGET_DIR="$tmp/ww-target" RUSTC_WORKSPACE_WRAPPER="$tmp/ww"
-has ww-include-env "$flagged"
-grep -qx noalias-fx "$tmp/ww.log" || fail "ww-include-env: the RUSTC_WORKSPACE_WRAPPER did not run"
-rm -r "$fx/.cargo"
-echo "ok a workspace wrapper set only in the cargo configuration (here or a parent, also of the physical path through a symlink, CARGO_HOME, either file name, --config KEY=VALUE or FILE), or an include key (also after a byte order mark), is refused, and runs from RUSTC_WORKSPACE_WRAPPER"
+echo "ok with RUSTC_WORKSPACE_WRAPPER unset, a cargo configuration that could set a workspace wrapper (a configuration file here or a parent, also of the physical path through a symlink, or in CARGO_HOME, either file name, whatever it holds; CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is refused, and the wrapper runs from RUSTC_WORKSPACE_WRAPPER (none when it is empty)"
 
 # An rlib alone: cargo names the IR noalias_fx-HASH.ll.
 lib no
