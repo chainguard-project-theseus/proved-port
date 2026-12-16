@@ -381,27 +381,27 @@ export KANI_CRATES KANI_FLAGS KANI_LIST_FLAGS KANI_JOBS KANI_FORMAT KANI_CBMC_AR
 # MUTANTS_BASE, MUTANTS_ARGS, MUTANTS_SHARD and MUTANTS_SHARDS choose
 # which mutants run, and the mutants targets take them only from the
 # command line or the environment: each target fails when a makefile
-# sets one to a value (mutants_selection_check). A Makefile's value
-# beats the environment, where a check's foreach puts MUTANTS_SHARD, and
-# MUTANTS_BASE beats the VERUS_BASE the mutants check passes, so a
-# port's MUTANTS_BASE = HEAD or MUTANTS_SHARD = 1 would have a check
-# run fewer mutants than it says.
+# sets one, even to nothing (mutants_selection_check), and the kit sets
+# none of them. A Makefile's value beats the environment, where a
+# check's foreach puts MUTANTS_SHARD and MUTANTS_SHARDS, and MUTANTS_BASE
+# beats the VERUS_BASE the mutants check passes, so a port's
+# MUTANTS_BASE = HEAD or MUTANTS_SHARD = 1 would have a check run fewer
+# mutants than it says, and an empty MUTANTS_SHARD = with MUTANTS_SHARDS =
+# would have each shard run every mutant. The kit exports neither shard:
+# make passes a value from the command line or the environment to the
+# recipe as it is, and `export` alone would make an unset one the
+# makefile's.
 # The verus checks of a mutant take VERUS_CARGO_FLAGS, VERUS_FLAGS and
 # VERUS_THREADS as `make verus` does, and name only VERUS_CRATES when it
 # is set; its kani checks take the KANI_ settings and KANI_ARGS above.
 MUTANTS_DIR ?= verus/mutants
 MUTANTS_THEOREMS ?= verus/theorems
 MUTANTS_JOBS ?=
-MUTANTS_SHARD ?=
-MUTANTS_SHARDS ?=
 MUTANTS_TIMEOUT ?=
 MUTANTS_CARGO_FLAGS ?=
-MUTANTS_BASE ?=
-MUTANTS_ARGS ?=
-export MUTANTS_DIR MUTANTS_THEOREMS MUTANTS_JOBS MUTANTS_SHARD MUTANTS_SHARDS \
-  MUTANTS_TIMEOUT MUTANTS_CARGO_FLAGS
+export MUTANTS_DIR MUTANTS_THEOREMS MUTANTS_JOBS MUTANTS_TIMEOUT MUTANTS_CARGO_FLAGS
 mutants_base = $(strip $(or $(strip $(MUTANTS_BASE)),$(filter-out none,$(strip $(VERUS_BASE)))))
-mutants_selection_check = $(foreach v,MUTANTS_BASE MUTANTS_ARGS MUTANTS_SHARD MUTANTS_SHARDS,$(if $(and $(strip $($(v))),$(filter file override,$(origin $(v)))),$(error $(v) = $(strip $($(v))) is set in a makefile: the mutants targets take $(v) only from the command line or the environment, so that a check runs the mutants it says)))
+mutants_selection_check = $(foreach v,MUTANTS_BASE MUTANTS_ARGS MUTANTS_SHARD MUTANTS_SHARDS,$(if $(filter file override,$(origin $(v))),$(error $(v) is set in a makefile: the mutants targets take $(v) only from the command line or the environment, and a makefile may not set it at all, even to nothing, so that a check runs the mutants it says)))
 mutants_env = VERUS_CRATES='$(strip $(VERUS_CRATES))' VERUS_CARGO_FLAGS='$(strip $(VERUS_CARGO_FLAGS))' \
   VERUS_FLAGS='$(strip $(VERUS_FLAGS))' VERUS_THREADS='$(strip $(VERUS_THREADS))' \
   KANI_ARGS='$(strip $(KANI_ARGS))' $(kani_env)

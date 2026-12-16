@@ -29,7 +29,8 @@
 #   - verus-mutants, verus-mutants-all and verus-mutants-check pass the
 #     port's settings to mutants.sh (kit/mutants-test.sh tests the
 #     script), and fail a MUTANTS_BASE, MUTANTS_ARGS, MUTANTS_SHARD or
-#     MUTANTS_SHARDS that a makefile sets;
+#     MUTANTS_SHARDS that a makefile sets, even to nothing, and pass
+#     one that the command line or the environment gives to the recipe;
 #   - lint-unsafe passes the port's settings to lint-unsafe.sh, whose
 #     self-test passes with these tools (kit/lint-unsafe-test.sh runs
 #     the rest of it with cargo);
@@ -662,31 +663,59 @@ refuses_make "make -n kani-regular with --verbosity=1 in KANI_CBMC_ARGS" "KANI_C
 # MUTANTS_SHARDS from the command line or the environment alone: a value
 # that a makefile sets fails each of them, since it would beat the
 # checks' own (the mutants check's VERUS_BASE, every list for
-# mutants-check, the foreach's MUTANTS_SHARD in the environment).
+# mutants-check, the foreach's MUTANTS_SHARD in the environment). An
+# empty one too: MUTANTS_SHARD = and MUTANTS_SHARDS = would have each
+# shard of mutants-all run every mutant.
 cp "$port/Makefile" "$tmp/Makefile.mutants"
 printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_BASE = HEAD' "$pin" > "$port/Makefile"
 for t in verus-mutants verus-mutants-all verus-mutants-check; do
-  refuses_make "make -n $t with MUTANTS_BASE in the port's Makefile" "MUTANTS_BASE = HEAD is set in a makefile" \
+  refuses_make "make -n $t with MUTANTS_BASE in the port's Makefile" "MUTANTS_BASE is set in a makefile" \
     "$t" VERUS_BASE=0123abc
 done
 printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_ARGS = verus/mutants/T1.tsv' "$pin" > "$port/Makefile"
 refuses_make "make -n verus-mutants-check with MUTANTS_ARGS in the port's Makefile" \
-  "MUTANTS_ARGS = verus/mutants/T1.tsv is set in a makefile" verus-mutants-check
+  "MUTANTS_ARGS is set in a makefile" verus-mutants-check
 printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_SHARD = 1' "$pin" > "$port/Makefile"
 export MUTANTS_SHARD=2 MUTANTS_SHARDS=2
 refuses_make "make -n verus-mutants-all with MUTANTS_SHARD in the port's Makefile" \
-  "MUTANTS_SHARD = 1 is set in a makefile" verus-mutants-all
+  "MUTANTS_SHARD is set in a makefile" verus-mutants-all
 unset MUTANTS_SHARD MUTANTS_SHARDS
 printf '%s\n' 'VERUS_CRATES = alpha beta' 'override MUTANTS_SHARDS = 3' "$pin" > "$port/Makefile"
 refuses_make "make -n verus-mutants-all with an override of MUTANTS_SHARDS in the port's Makefile" \
-  "MUTANTS_SHARDS = 3 is set in a makefile" verus-mutants-all MUTANTS_SHARDS=2
-# A makefile's VERUS_BASE, or a selection variable it leaves empty,
-# chooses nothing: the command line's VERUS_BASE wins.
-printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_BASE =' 'VERUS_BASE = 0123abc' "$pin" > "$port/Makefile"
-expect "make -n verus-mutants, an empty MUTANTS_BASE and a VERUS_BASE in the port's Makefile" \
+  "MUTANTS_SHARDS is set in a makefile" verus-mutants-all MUTANTS_SHARDS=2
+# An empty assignment fails as a value does, each target and each of
+# the four, with the shard in the environment as the foreach puts it.
+export MUTANTS_SHARD=2 MUTANTS_SHARDS=2
+for v in MUTANTS_BASE MUTANTS_ARGS MUTANTS_SHARD MUTANTS_SHARDS; do
+  printf '%s\n' 'VERUS_CRATES = alpha beta' "$v =" "$pin" > "$port/Makefile"
+  for t in verus-mutants verus-mutants-all verus-mutants-check; do
+    refuses_make "make -n $t with an empty $v in the port's Makefile" "$v is set in a makefile" "$t"
+  done
+done
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_SHARD :=' 'MUTANTS_SHARDS :=' "$pin" > "$port/Makefile"
+refuses_make "make -n verus-mutants-all with MUTANTS_SHARD := and MUTANTS_SHARDS := in the port's Makefile" \
+  "MUTANTS_SHARD is set in a makefile" verus-mutants-all
+unset MUTANTS_SHARD MUTANTS_SHARDS
+# A makefile's VERUS_BASE chooses nothing: the command line's wins.
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'VERUS_BASE = 0123abc' "$pin" > "$port/Makefile"
+expect "make -n verus-mutants, a VERUS_BASE in the port's Makefile" \
   "$(shows verus-mutants VERUS_BASE=4567def)" \
   "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh --changed 4567def"
 cp "$tmp/Makefile.mutants" "$port/Makefile"
+# The recipe gets the shard as the command line or the environment gives
+# it, though the kit exports neither, and no shard when none is given:
+# make (not -n) runs a recipe that prints what it got; the recipe's
+# shell expands it there.
+# shellcheck disable=SC2016
+printf 'include Makefile\nshard-env:\n\t%s\n' \
+  '@echo "shard=$${MUTANTS_SHARD-unset} of $${MUTANTS_SHARDS-unset}"' > "$port/shard.mk"
+got=$(MUTANTS_SHARD=2 MUTANTS_SHARDS=3 make -s -C "$port" -f shard.mk shard-env)
+expect "a recipe's MUTANTS_SHARD and MUTANTS_SHARDS from the environment" "$got" "shard=2 of 3"
+got=$(make -s -C "$port" -f shard.mk shard-env MUTANTS_SHARD=1 MUTANTS_SHARDS=2)
+expect "a recipe's MUTANTS_SHARD and MUTANTS_SHARDS from the command line" "$got" "shard=1 of 2"
+got=$(make -s -C "$port" -f shard.mk shard-env)
+expect "a recipe's MUTANTS_SHARD and MUTANTS_SHARDS when none is given" "$got" "shard=unset of unset"
+mv "$port/shard.mk" "$tmp/shard.mk"
 # The foreach's shard comes in the environment, and passes.
 expect "make -n verus-mutants-all, a shard in the environment" \
   "$(export MUTANTS_SHARD=2 MUTANTS_SHARDS=2; shows verus-mutants-all)" \

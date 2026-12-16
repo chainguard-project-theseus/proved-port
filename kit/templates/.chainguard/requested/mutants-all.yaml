@@ -10,9 +10,9 @@
 # shard 1 alone, so the two instances together cover every mutant once.
 # The shard numbers come in the environment, and a Makefile's value
 # would beat them: the mutants targets fail a MUTANTS_SHARD or
-# MUTANTS_SHARDS that a makefile sets (and a MUTANTS_BASE or
-# MUTANTS_ARGS), so no port's Makefile can make both instances run one
-# shard.
+# MUTANTS_SHARDS that a makefile sets, even to nothing (and a
+# MUTANTS_BASE or MUTANTS_ARGS), so no port's Makefile can make both
+# instances run one shard, or each run every mutant.
 #
 # It is not a call check, and has no line in ci/kit-calls.rules: a check
 # that runs only on request gates no pull request, and kit-calls refuses

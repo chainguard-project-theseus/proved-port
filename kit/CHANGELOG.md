@@ -90,8 +90,10 @@ where it reports drift.
   `MUTANTS_ARGS` (lists to run), `MUTANTS_SHARD` and `MUTANTS_SHARDS`
   choose which mutants run, and the mutants targets take them only from the command
   line or the environment: each target fails when a makefile sets one,
-  whose value would beat a check's own (the base it passes as
-  `VERUS_BASE`, the shard its foreach sets). Every mutant must be
+  even to nothing, whose value would beat a check's own (the base it
+  passes as `VERUS_BASE`, the shard its foreach sets; an empty
+  `MUTANTS_SHARD =` with `MUTANTS_SHARDS =` would have each shard run
+  every mutant), and the kit sets and exports none of the four. Every mutant must be
   named in its theorem's `## Mutants` section. `make
   verus-mutants-check` runs no cargo: it checks each line's form and
   that each edit still applies to the tree.
