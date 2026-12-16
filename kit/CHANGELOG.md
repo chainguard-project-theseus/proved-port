@@ -83,10 +83,11 @@ where it reports drift.
   `--harness-timeout`), and did not finish when Kani says that CBMC ran
   out of memory or failed: Kani prints `VERIFICATION:- FAILED` for
   each, and none is a kill. A kani check counts only when Kani says
-  that it checked the check's harness and no other (its `Checking
-  harness` lines): a filter in a Cargo.toml's kani flags that adds a
-  harness, or KANI_ARGS that print no such line (`--quiet`,
-  `--log-file`), make the mutant BAD and stop the control. It needs git and
+  that it checked the check's harness, once, and no other (its
+  `Checking harness` lines): a filter in a Cargo.toml's kani flags that
+  adds a harness, a package selection there that checks another crate's
+  harness of that name too, or KANI_ARGS that print no such line
+  (`--quiet`, `--log-file`), make the mutant BAD and stop the control. It needs git and
   setsid. It prints `KILLED`, `SURVIVED`,
   `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
   mutant and outcome, and a summary naming the commit and tree, and

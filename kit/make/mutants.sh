@@ -773,21 +773,29 @@ run() {
 		return 4
 	fi
 	# A kani check answers for its harness only when Kani says that it
-	# checked that harness and no other: a `Checking harness NAME...`
-	# line for each (Kani 0.68.0's harness_runner.rs, at the start of a
-	# line or after `Thread N: `; `Autoharness: Checking function ...`
-	# for a harness Kani made). A filter in a Cargo.toml's kani flags
-	# (`harness = "..."`), which Kani puts before the command line's,
-	# adds another harness that kani.sh cannot see, and its failure would
-	# read as a kill; --quiet or --log-file in KANI_ARGS print no such
-	# line, and a pass would then say nothing of the harness.
+	# checked that harness, once, and no other: a `Checking harness
+	# NAME...` line for each (Kani 0.68.0's harness_runner.rs, at the
+	# start of a line or after `Thread N: `; `Autoharness: Checking
+	# function ...` for a harness Kani made). A filter in a Cargo.toml's
+	# kani flags (`harness = "..."`), which Kani puts before the command
+	# line's, adds another harness that kani.sh cannot see, and its
+	# failure would read as a kill; so does a package selection there
+	# (kani.sh refuses one in KANI_ARGS), which checks the harness of that
+	# name in another crate too, under the same line; --quiet or
+	# --log-file in KANI_ARGS print no such line, and a pass would then
+	# say nothing of the harness.
 	if [ "$_kind" = kani ] && [ "$_rc" -le 128 ]; then
 		_oth=$(awk -v h="Checking harness $2..." '{ sub(/^Thread [0-9]+: /, "") } /^(Autoharness: )?Checking / && $0 != h { print; exit }' "$_log")
 		if [ -n "$_oth" ]; then
 			run_err="checked another harness too, \`$_oth\` (a filter in a Cargo.toml's kani flags?), so its answer is not $2's alone"
 			return 7
 		fi
-		if ! awk -v h="Checking harness $2..." '{ sub(/^Thread [0-9]+: /, "") } $0 == h { f = 1 } END { exit !f }' "$_log" &&
+		_n=$(awk -v h="Checking harness $2..." '{ sub(/^Thread [0-9]+: /, "") } $0 == h { n++ } END { print n + 0 }' "$_log")
+		if [ "$_n" -gt 1 ]; then
+			run_err="checked $2 $_n times (a package selection in a Cargo.toml's kani flags?), so its answer is not one crate's $2 alone"
+			return 7
+		fi
+		if [ "$_n" -eq 0 ] &&
 			{ [ "$_rc" -eq 0 ] || grep -q '^VERIFICATION:- FAILED' "$_log"; }; then
 			run_err="printed no \`Checking harness $2...\` line (--quiet or --log-file in KANI_ARGS?), so nothing says that it checked $2"
 			return 7

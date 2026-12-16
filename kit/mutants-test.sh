@@ -7,7 +7,7 @@
 # kani check, NOBUILD every cargo check before it checks anything (a
 # compiler error), NOLOCK every cargo check before the compiler (a lock
 # file cargo cannot resolve), KANI_EXTRA has a kani check name another
-# harness beside its own, FAKE every check with a compiler error that
+# harness beside its own, KANI_TWICE its own twice, FAKE every check with a compiler error that
 # quotes the kinds' lines, HANG makes it hang, STUBBORN makes it hang
 # ignoring TERM, with a child that ignores it too. Each case spells out
 # the lines it expects:
@@ -52,8 +52,9 @@
 #     harness timeout (TIMEOUT; on the unmutated copy, exit 2; also with
 #     Kani's lines after `Thread N: `), one that checks another harness
 #     beside its own (BAD as a KILL and as a PASS check; on the
-#     unmutated copy, exit 2), one that prints no line that it checked
-#     its harness (on the unmutated copy, exit 2);
+#     unmutated copy, exit 2), one that checks its harness twice (BAD;
+#     on the unmutated copy, exit 2), one that prints no line that it
+#     checked its harness (on the unmutated copy, exit 2);
 #   - a check that ends under its limit while date moves is no timeout,
 #     and the runner waits for no watcher, also one that has not made
 #     its session yet;
@@ -108,10 +109,14 @@ if grep -rq NOBUILD src; then echo "error[E0425]: cannot find value"; exit 1; fi
 if grep -rq FAKE src; then echo "error: VERIFICATION:- FAILED"; exit 1; fi
 # The harness Kani checks, as Kani 0.68.0 prints it (after `Thread N: `
 # when it runs harnesses side by side); KANI_EXTRA adds another (a
-# filter in a Cargo.toml's kani flags would), STUB_KANI_END=quiet prints
-# none (--quiet would).
+# filter in a Cargo.toml's kani flags would), KANI_TWICE prints it twice
+# (a package selection there would check another crate's harness of that
+# name too), STUB_KANI_END=quiet prints none (--quiet would).
 if [ "${STUB_KANI_END-}" != quiet ]; then
 	echo "${STUB_KANI_THREAD:+Thread 1: }Checking harness $KANI_HARNESS..."
+	if grep -rq KANI_TWICE src || [ "${STUB_KANI_END-}" = twice ]; then
+		echo "${STUB_KANI_THREAD:+Thread 2: }Checking harness $KANI_HARNESS..."
+	fi
 	if grep -rq KANI_EXTRA src || [ "${STUB_KANI_END-}" = extra ]; then
 		echo "${STUB_KANI_THREAD:+Thread 1: }Checking harness smoke::check_extra..."
 	fi
@@ -532,6 +537,8 @@ row KOOM ko2 src/a.rs 'fn two' 'fn two /* KANI_CBMC6 */' 'kani core check_one'
 theorem KEXTRA ke1 ke2
 row KEXTRA ke1 src/a.rs 'fn one' 'fn one /* KANI_EXTRA BROKEN_KANI */' 'kani core check_one'
 row KEXTRA ke2 src/a.rs 'fn two' 'fn two /* KANI_EXTRA */' 'make both' 'kani core check_one'
+theorem KTWICE kw1
+row KTWICE kw1 src/a.rs 'fn one' 'fn one /* KANI_TWICE BROKEN_KANI */' 'kani core check_one'
 theorem JOBSTATE js1 js2
 row JOBSTATE js1 src/a.rs 'fn one' 'fn one /* harmless */' 'equivalent: a comment' 'make leave'
 row JOBSTATE js2 src/a.rs 'fn two' 'fn two /* harmless */' 'make needleft'
@@ -750,14 +757,20 @@ printf '%s\n' "$got" | grep -qxF "TIMEOUT KTIME/kt1 by kani core check_one: no a
 # A kani check that checks another harness beside its own (a filter in
 # a Cargo.toml's kani flags) answers for neither: as a KILL check its
 # failure is no kill, as a PASS check its pass no pass, and on the
-# unmutated copy it stops the run; one that prints no line that it
-# checked its harness (--quiet) stops it too.
+# unmutated copy it stops the run; one that checks its harness twice
+# (in two crates), or prints no line that it checked it (--quiet), stops
+# it too.
 # shellcheck disable=SC2016  # the backquotes are Kani's, not a command
 extra='checked another harness too, `Checking harness smoke::check_extra...` (a filter in a Cargo.toml'"'"'s kani flags?), so its answer is not check_one'"'"'s alone'
 one KEXTRA 1 "BAD verus/mutants/KEXTRA.tsv:1 KEXTRA/ke1: kani core check_one $extra" \
 	"BAD verus/mutants/KEXTRA.tsv:2 KEXTRA/ke2: kani core check_one $extra"
 ! printf '%s\n' "$got" | grep -q '^KILLED' || fail "KEXTRA: a mutant was killed: $got"
-for end in extra quiet; do
+twice='checked check_one 2 times (a package selection in a Cargo.toml'"'"'s kani flags?), so its answer is not one crate'"'"'s check_one alone'
+one KTWICE 1 "BAD verus/mutants/KTWICE.tsv:1 KTWICE/kw1: kani core check_one $twice"
+got=$(STUB_KANI_THREAD=1 sh "$mut" verus/mutants/KTWICE.tsv 2>&1) && fail "KTWICE, threads: exit 0: $got"
+printf '%s\n' "$got" | grep -qxF "BAD verus/mutants/KTWICE.tsv:1 KTWICE/kw1: kani core check_one $twice" ||
+	fail "KTWICE, threads: no BAD line: $got"
+for end in extra quiet twice; do
 	set +e
 	got=$(STUB_KANI_END=$end sh "$mut" verus/mutants/KEXTRA.tsv 2>&1)
 	rc=$?
@@ -766,6 +779,7 @@ for end in extra quiet; do
 	# shellcheck disable=SC2016  # the backquotes are Kani's, not a command
 	case $end in
 	extra) w="mutants: kani core check_one, on the unmutated copy, $extra" ;;
+	twice) w="mutants: kani core check_one, on the unmutated copy, $twice" ;;
 	quiet) w='mutants: kani core check_one, on the unmutated copy, printed no `Checking harness check_one...` line (--quiet or --log-file in KANI_ARGS?), so nothing says that it checked check_one' ;;
 	esac
 	printf '%s\n' "$got" | grep -qxF -- "$w" || fail "KEXTRA, control, $end: no line
