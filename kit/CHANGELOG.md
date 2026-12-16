@@ -73,10 +73,18 @@ where it reports drift.
   its base as `VERUS_BASE`, on large-arm64 with verus.yaml's packages;
   `mutants-check` runs `make verus-mutants-check` on every pull
   request. Both are call checks, with lines in the template's
-  `ci/kit-calls.rules`. A commented `mutants-all` runs every list in
-  two shards on request (`ci/run:mutants-all`); a port that uncomments
-  it, or splits `mutants` with a foreach of `MUTANTS_SHARD`, gives
-  that check no call line. The
+  `ci/kit-calls.rules`. A port that splits `mutants` with a foreach of
+  `MUTANTS_SHARD` gives that check no call line.
+- A requested check template of its own,
+  `templates/.chainguard/requested/mutants-all.yaml` (#284), which a
+  port copies into `.chainguard/ci`: `mutants-all` runs every list in
+  two shards on request only (`ci/run:mutants-all`), with no call
+  line. It lives apart from `templates/.chainguard/ci`, whose checks
+  calls-test still holds to a call line for every kit target, and its
+  own test, `TestRequestedMutantsAll` (run by `kit-calls-test.sh` over
+  the real chainctl's output), holds it to every rule of a call check
+  but the request and its shard variables, and checks that its shards
+  cover every mutant once. The
   theorem template's Mutants section names each mutant by its list's
   name and cites the run's commit; AGENTS.md's Mutants rule points at
   the list; the deps template's toolchain entry and `env/dev.yaml` name
@@ -107,7 +115,10 @@ where it reports drift.
    package for a port without Kani). Its checks pass with nothing to
    run until the first list. Add `call mutants verus-mutants` and
    `call mutants-check verus-mutants-check` to `ci/kit-calls.rules`.
-   Add its packages to the development
+   To run every list on request too, copy
+   `/usr/share/proved-port/templates/.chainguard/requested/mutants-all.yaml`
+   to `.chainguard/ci/mutants-all.yaml`, filled the same way, with no
+   call line. Add its packages to the development
    sessions' environment if they are not there already. Once added,
    `mutants` and `mutants-check` stay: Checks refuses a change that
    deselects a check.

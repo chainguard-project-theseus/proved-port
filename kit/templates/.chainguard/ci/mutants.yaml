@@ -29,11 +29,14 @@
 #     MUTANTS_ variable, since it cannot tell that the instances cover
 #     every mutant, so the port deletes mutants' call line, as it does
 #     kani's when it splits Kani (verus.yaml's header).
-#   - mutants-all below, commented, runs every list on request only
-#     (label a pull request ci/run:mutants-all, or `chainctl checks run
-#     . --check mutants-all`): for a change that touches many theorems,
-#     or after a kit bump. A check that runs only on request cannot be a
-#     call check, so it gets no call line.
+#   - mutants-all runs every list on request only, in shards (label a
+#     pull request ci/run:mutants-all, or `chainctl checks run . --check
+#     mutants-all`): for a change that touches many theorems, or after a
+#     kit bump. A check that runs only on request cannot be a call
+#     check, so it gets no call line, and its template is a file of its
+#     own, .chainguard/requested/mutants-all.yaml in the kit's
+#     templates, which the port copies here beside this one (its header
+#     says how it is tested).
 #
 # Shape: as verus.yaml's verus check, arm64 on large-arm64, crates.io
 # only, no secret. Each mutant's check runs under MUTANTS_TIMEOUT
@@ -97,17 +100,3 @@ checks:
     timeout: 5m
     cmd: [make, verus-mutants-check]
 
-  # Every list, on request only, in two shards (not a call check: see
-  # above).
-  #
-  # mutants-all:
-  #   when: {requested: true}
-  #   description: >-
-  #     make verus-mutants over every list, one shard of them.
-  #   resources: large-arm64
-  #   timeout: 60m
-  #   network: *crates
-  #   foreach:
-  #     - {name: shard-1, vars: {MUTANTS_SHARD: "1", MUTANTS_SHARDS: "2"}}
-  #     - {name: shard-2, vars: {MUTANTS_SHARD: "2", MUTANTS_SHARDS: "2"}}
-  #   cmd: [sh, -c, 'make verus-mutants VERUS_THREADS="${CG_CPUS:-}"']
