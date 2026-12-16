@@ -46,16 +46,17 @@ where it reports drift.
   `VERUS_THREADS` reports an error; CRATE one of `VERUS_CRATES` when it
   is set), `kani CRATE HARNESS` (kani.sh with `KANI_HARNESS` and the
   port's `KANI_ARGS`), `test CRATE [FILTER]` (a test fails, after the
-  crate compiled), `build CRATE` (the compiler refuses it: cargo's
+  crate compiled; to pass, at least one test must run), `build CRATE` (the compiler refuses it: cargo's
   `could not compile`), `make TARGET`, or `equivalent: REASON`; PASS
   names checks the mutant must pass first, and an equivalent mutant
-  with no PASS must pass its list's KILL checks. The runner copies the
-  tracked tree, runs each distinct check once on the unmutated copy
-  (exit 2 if one fails), then each mutant, each of its checks under
+  with no PASS must pass its list's KILL checks (BAD when the list has
+  none). The runner checks the tracked tree out to a copy, runs each
+  distinct check once on the unmutated copy (exit 2 if one fails), then
+  each mutant, each of its checks on a freshly mutated copy, under
   `MUTANTS_TIMEOUT` seconds (1800), with stdin from `/dev/null`; after
-  the control runs and after each mutant it puts the copy back as the
-  tree has it (files restored, files a check created deleted) and
-  compares it. It prints `KILLED`, `SURVIVED`,
+  each control run and each check it puts the copy back as the tree
+  has it (files and run bits restored, files a check created deleted)
+  and compares it. It prints `KILLED`, `SURVIVED`,
   `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
   mutant and outcome, and a summary naming the commit and tree, and
   exits 0 only when every mutant is killed by its KILL or equivalent.

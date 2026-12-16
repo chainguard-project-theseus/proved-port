@@ -40,7 +40,12 @@
 #             test CRATE [FILTER]  `cargo test -p CRATE -- FILTER` prints
 #                                  a line that begins `test result:
 #                                  FAILED`, and no `error: could not
-#                                  compile` line (no test ran then)
+#                                  compile` line (no test ran then); as
+#                                  a PASS check or on the unmutated
+#                                  copy it passes only with a line that
+#                                  begins `test result: ok. N passed`,
+#                                  N > 0 (a FILTER that matches no test
+#                                  checks nothing)
 #             build CRATE          `cargo check -p CRATE --all-targets`
 #                                  fails with cargo's `error: could not
 #                                  compile` line: the compiler refuses it
@@ -52,8 +57,9 @@
 #                                  its PASS checks, and with no PASS the
 #                                  distinct KILL checks of its list's
 #                                  other mutants; the run fails if one
-#                                  of them refuses it (a list with no
-#                                  such check runs nothing for it)
+#                                  of them refuses it (in a list with no
+#                                  such check it is BAD: nothing would
+#                                  show that it builds)
 #   PASS    checks of the KILL forms above, separated by `;`, that the
 #           mutant must pass before KILL runs: "Verus takes it, test X
 #           refuses it" is checked as the theorem states it, not only
@@ -68,20 +74,25 @@
 # adds nothing); else every list of MUTANTS_DIR. No list to run passes,
 # saying so. A change to anything else a mutant's checks read (a spec in
 # another file, a test a KILL runs, the Makefile) selects no list: such
-# a change runs every list, with no --changed.
+# a change runs every list, with no --changed (`make verus-mutants
+# VERUS_BASE=none MUTANTS_BASE=`).
 #
 # A run copies the tracked tree (the working tree's tracked files, as
 # `git stash create` records them, or HEAD when nothing changed; a stash
-# that fails exits 2) to a directory under MUTANTS_WORK (default
+# that fails exits 2), checked out as a checkout writes it (not git
+# archive's export-ignore or export-subst), to a directory under
+# MUTANTS_WORK (default
 # mktemp's, TMPDIR or /tmp), runs each distinct check of the selected
 # mutants once on the unmutated copy (each must pass, else exit 2), then
 # for each mutant: applies its edits, fails it when a FROM does not
 # occur as stated, an edit changes nothing or its edits together leave
 # every file as it was, runs PASS and then KILL, each check under its
-# own MUTANTS_TIMEOUT seconds (default 1800; 0 for no limit), and puts
-# the copy back as it was: a file the mutant or a check changed or
-# deleted is restored, one a check created is deleted, and the copy is
-# then checked against the unmutated tree (after the control runs too).
+# own MUTANTS_TIMEOUT seconds (default 1800; 0 for no limit) on a copy
+# made again for it, and puts the copy back as it was: a file the
+# mutant or a check changed or deleted is restored, one a check created
+# is deleted, a file's run bit is set as git has it, and the copy is
+# then checked against the unmutated tree (after each control run too).
+# That reads the whole copy once for each check.
 # Each copy has its own CARGO_TARGET_DIR, outside its tree. Every check
 # reads its stdin from /dev/null.
 #
@@ -96,7 +107,8 @@
 # BAD is a malformed or stale line (a FROM that moved), a mutant that
 # changes nothing, an unknown check, a check that fails in a way its kind
 # does not count (a verus, kani or test check that does not reach the
-# prover or the tests: the mutant does not build), a PASS check that
+# prover or the tests: the mutant does not build; a test check that
+# runs no test), an equivalent mutant with nothing to pass, a PASS check that
 # refuses it (for an equivalent mutant with no PASS, a KILL check of its
 # list), or a MUTANT its theorem's "Mutants" section lacks. Then a
 # table, one `<ID> <MUTANT> <OUTCOME>` line each, and a summary line that
@@ -227,7 +239,9 @@ else
 fi
 if [ -n "$base" ]; then
 	git rev-parse -q --verify "$base^{commit}" >/dev/null || { echo "mutants: cannot resolve $base" >&2; exit 2; }
-	git diff --name-only "$base...HEAD" > "$tmp/changed" || { echo "mutants: git diff $base...HEAD fails" >&2; exit 2; }
+	# -z: the names as they are, not quoted as core.quotePath would.
+	git diff -z --name-only "$base...HEAD" > "$tmp/changed.z" || { echo "mutants: git diff $base...HEAD fails" >&2; exit 2; }
+	tr '\000' '\n' < "$tmp/changed.z" > "$tmp/changed"
 	: > "$tmp/picked"
 	while IFS= read -r l; do
 		id=$(basename "$l" .tsv)
@@ -340,10 +354,15 @@ spec() {
 # KILL forms, or a verus check of a crate VERUS_CRATES leaves out.
 why() {
 	spec "$1" || { echo unknown; return; }
+	# The words as run splits them, whatever blanks stand between.
+	set -f
+	# shellcheck disable=SC2086
+	set -- $1
+	set +f
 	case $1 in
-	verus\ *)
+	verus)
 		[ -n "${VERUS_CRATES:-}" ] || return 0
-		_crate=$(printf '%s\n' "$1" | awk '{ print $2 }')
+		_crate=$2
 		_crates=$(printf '%s\n' "$VERUS_CRATES" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//')
 		case " $_crates " in
 		*" $_crate "*) ;;
@@ -436,9 +455,17 @@ while IFS= read -r l; do
 		[ -n "$(why "$c")" ] || printf '%s; ' "$c"
 	done)
 	kills=${kills%; }
+	# One with no PASS in a list with no such check has nothing to pass:
+	# BAD, since nothing would show that it builds and is equivalent.
 	awk -F "$us" -v OFS="$us" -v kills="$kills" '
-		$5 ~ /^equivalent:/ && $6 == "" { $6 = kills; print $0, (kills == "" ? "line" : "list"); next }
-		{ print $0, "line" }' "$tmp/lindex" >> "$tmp/index"
+		$5 ~ /^equivalent:/ && $6 == "" { $6 = kills; print $0, (kills == "" ? "none" : "list"); next }
+		{ print $0, "line" }' "$tmp/lindex" > "$tmp/lindex.src"
+	cat "$tmp/lindex.src" >> "$tmp/index"
+	awk -F "$us" '$7 == "none" { print $1 "\t" $4 "\t" $3 }' "$tmp/lindex.src" | while IFS='	' read -r _k _w _m; do
+		grep -qx "$_k" "$tmp/dropped" 2>/dev/null && continue
+		echo "BAD $_w $id/$_m: marked equivalent with no PASS, and its list has no KILL check to pass" >> "$tmp/bad"
+		printf '%s\n' "$_k" >> "$tmp/dropped"
+	done
 done < "$tmp/lists"
 # A dropped mutant (a BAD line) leaves the index.
 if [ -s "$tmp/dropped" ]; then
@@ -566,7 +593,8 @@ fi
 # run DIR CHECK LOG: runs CHECK in DIR, its output to LOG, its stdin
 # /dev/null (a check that reads stdin would eat the loop's list). 0 it
 # passed, 1 it refused in its kind's way, 3 it failed otherwise, 4 it
-# timed out.
+# timed out, 5 a test check passed with no test run (cargo's filter
+# matched none: no test checked anything).
 run() {
 	_d=$1 _log=$3
 	set -f
@@ -600,7 +628,10 @@ run() {
 	esac
 	_rc=$?
 	set +f
-	[ "$_rc" -eq 0 ] && return 0
+	if [ "$_rc" -eq 0 ]; then
+		[ "$_kind" != test ] || grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$_log" || return 5
+		return 0
+	fi
 	[ -n "$_to" ] && case $_rc in 124 | 137 | 143) return 4 ;; esac
 	# The kind's own line, at the start of a line: a compiler error that
 	# quotes it (compile_error!) is no kill.
@@ -634,9 +665,11 @@ first() {
 
 # --- the run ----------------------------------------------------------------
 # sums DIR: a line for each file under DIR, `CRC SIZE ./PATH`, sorted;
-# others DIR: every other path (directories, links), sorted.
+# others DIR: every other path (directories, links), and `x ./PATH` for
+# each file its owner may run, sorted; modes DIR: those `x` lines.
 sums() { (cd "$1" && find . -type f -exec cksum {} +) | LC_ALL=C sort; }
-others() { (cd "$1" && find . ! -type f) | LC_ALL=C sort; }
+others() { (cd "$1" && { find . ! -type f; find . -type f -perm -100 | sed 's/^/x /'; }) | LC_ALL=C sort; }
+modes() { grep '^x ' "$1"; }
 
 # clean TREE STATE: puts TREE back as the unmutated tree has it, after a
 # mutant and its checks: a path a check created goes, a file the mutant
@@ -646,7 +679,7 @@ others() { (cd "$1" && find . ! -type f) | LC_ALL=C sort; }
 clean() {
 	_t=$1 _st=$2
 	others "$_t" > "$_st/others" || return 1
-	LC_ALL=C comm -13 "$tmp/pristine.others" "$_st/others" > "$_st/extra"
+	LC_ALL=C comm -13 "$tmp/pristine.others" "$_st/others" | grep -v '^x ' > "$_st/extra"
 	sums "$_t" > "$_st/sums" || return 1
 	LC_ALL=C comm -13 "$tmp/pristine.sums" "$_st/sums" | cut -d ' ' -f 3- > "$_st/changed"
 	# A file the unmutated tree lacks goes; one it has is restored below.
@@ -657,11 +690,22 @@ clean() {
 		rm -rf "${_t:?}/$_p" || return 1
 	done < "$_st/extra"
 	# What the unmutated tree has and TREE lacks or holds otherwise.
-	(cd "$tmp/pristine" && LC_ALL=C comm -23 "$tmp/pristine.others" "$_st/others" | while IFS= read -r _p; do
+	(cd "$tmp/pristine" && LC_ALL=C comm -23 "$tmp/pristine.others" "$_st/others" | grep -v '^x ' | while IFS= read -r _p; do
 		[ -e "$_t/$_p" ] || [ -L "$_t/$_p" ] || cp -RP "$_p" "$_t/$_p" || exit 1
 	done) || return 1
 	LC_ALL=C comm -23 "$tmp/pristine.sums" "$_st/sums" | cut -d ' ' -f 3- | while IFS= read -r _p; do
 		mkdir -p "$(dirname "$_t/$_p")" && cat "$tmp/pristine/$_p" > "$_t/$_p" || exit 1
+	done || return 1
+	# Who may run a file, as the unmutated tree has it (git keeps that
+	# bit and no other).
+	others "$_t" > "$_st/others" || return 1
+	modes "$tmp/pristine.others" > "$_st/x.want"
+	modes "$_st/others" > "$_st/x.have"
+	LC_ALL=C comm -23 "$_st/x.want" "$_st/x.have" | cut -c 3- | while IFS= read -r _p; do
+		chmod u+x "$_t/$_p" || exit 1
+	done || return 1
+	LC_ALL=C comm -13 "$_st/x.want" "$_st/x.have" | cut -c 3- | while IFS= read -r _p; do
+		chmod a-x "$_t/$_p" || exit 1
 	done || return 1
 	sums "$_t" | cmp -s - "$tmp/pristine.sums" && others "$_t" | cmp -s - "$tmp/pristine.others"
 }
@@ -677,9 +721,13 @@ if [ "$nidx" -gt 0 ]; then
 		exit 2
 	}
 	[ -n "$snap" ] || snap=HEAD
-	git archive --format=tar "$snap" > "$tmp/tree.tar" || { echo "mutants: git archive $snap fails" >&2; exit 2; }
-	if ! { mkdir -p "$tmp/pristine" && tar -xf "$tmp/tree.tar" -C "$tmp/pristine"; }; then
-		echo "mutants: cannot copy the tree" >&2
+	# Checked out as a checkout would write it, not with git archive,
+	# whose export-ignore and export-subst would drop or change files.
+	mkdir -p "$tmp/pristine" || exit 2
+	if ! GIT_INDEX_FILE=$tmp/index.git git read-tree "$snap" 2> "$tmp/copy.err" ||
+		! GIT_INDEX_FILE=$tmp/index.git git checkout-index -a -f --prefix="$tmp/pristine/" 2> "$tmp/copy.err" ||
+		! (cd "$tmp/pristine" && tar -cf "$tmp/tree.tar" .) 2> "$tmp/copy.err"; then
+		echo "mutants: cannot copy the tree of $snap: $(head -n 1 "$tmp/copy.err")" >&2
 		exit 2
 	fi
 	if ! { sums "$tmp/pristine" > "$tmp/pristine.sums" && others "$tmp/pristine" > "$tmp/pristine.others"; }; then
@@ -706,23 +754,40 @@ if [ "$nidx" -gt 0 ]; then
 	c1=$(copy 1) || { echo "mutants: cannot copy the tree" >&2; exit 2; }
 	# Each distinct check, once on the unmutated copy, with no limit:
 	# the first build is the long one, and the check's own timeout holds.
-	while IFS="$us" read -r k id mut where kill pass src; do
-		case $kill in equivalent:*) ;; *) printf '%s\n' "$kill" ;; esac
-		[ -z "$pass" ] || passes "$pass"
+	while IFS="$us" read -r _ _ _ _ ckill cpass _; do
+		case $ckill in equivalent:*) ;; *) printf '%s\n' "$ckill" ;; esac
+		[ -z "$cpass" ] || passes "$cpass"
 	done < "$tmp/index" | awk '!seen[$0]++' > "$tmp/checks"
 	while IFS= read -r ch; do
 		CARGO_TARGET_DIR=$c1/target _tmo=0 run "$c1/tree" "$ch" "$tmp/control.log"
 		rc=$?
+		if [ "$rc" -eq 5 ]; then
+			echo "mutants: $ch runs no test on the unmutated copy (its filter matches none?)" >&2
+			exit 2
+		fi
 		if [ "$rc" -ne 0 ]; then
 			echo "mutants: $ch fails on the unmutated copy: $(first "$tmp/control.log" "$ch")" >&2
 			tail -n 40 "$tmp/control.log" >&2
 			exit 2
 		fi
 		echo "control: $ch passes"
+		# What a check wrote into the tree goes before the next one.
+		clean "$c1/tree" "$c1/state" || { echo "mutants: cannot put the copy back after the control run of $ch" >&2; exit 2; }
 	done < "$tmp/checks"
-	# What the control runs wrote into the tree goes before any mutant.
-	clean "$c1/tree" "$c1/state" || { echo "mutants: cannot put the copy back after the control runs" >&2; exit 2; }
 fi
+
+# fresh: in worker, before each check of a mutant but its first, the
+# copy made again (put back, then mutated), so that no check sees what
+# an earlier one wrote. mutate runs in a subshell, as in worker: it
+# sets _c, which names the copy here.
+fresh() {
+	_n=$((_n + 1))
+	[ "$_n" -gt 1 ] || return 0
+	if ! clean "$_c/tree" "$_c/state" || ! (mutate "$_c/tree" "$k" "$_c/state" > /dev/null); then
+		echo "FATAL${tab}cannot make $id/$mut again in copy $_j" >> "$tmp/results.$_j"
+		return 1
+	fi
+}
 
 # worker J: the mutants of index.J in copy J, one result line each to
 # results.J as `K<TAB>OUTCOME<TAB>LINE`, echoed as it comes.
@@ -731,16 +796,18 @@ worker() {
 	_c=$(copy "$_j") || { echo "FATAL${tab}cannot copy the tree" >> "$tmp/results.$_j"; return; }
 	export CARGO_TARGET_DIR="$_c/target"
 	while IFS="$us" read -r k id mut where kill pass src; do
-		out=
+		out='' _n=0
 		if ! msg=$(mutate "$_c/tree" "$k" "$_c/state"); then
 			out="BAD${tab}BAD $where $id/$mut: $msg"
 		else
 			if [ -n "$pass" ]; then
 				passes "$pass" > "$_c/state/passes"
 				while IFS= read -r p; do
+					fresh || return
 					_tmo=$tmo run "$_c/tree" "$p" "$_c/state/log"
 					case $? in
 					0) ;;
+					5) out="BAD${tab}BAD $where $id/$mut: $p runs no test (its filter matches none?)" ;;
 					1)
 						if [ "$src" = list ]; then
 							out="BAD${tab}BAD $where $id/$mut: marked equivalent, but refused by $p, a KILL check of its list: $(first "$_c/state/log" "$p")"
@@ -758,9 +825,11 @@ worker() {
 				case $kill in
 				equivalent:*) out="EQUIVALENT${tab}EQUIVALENT $id/$mut: ${kill#equivalent: }" ;;
 				*)
+					fresh || return
 					_tmo=$tmo run "$_c/tree" "$kill" "$_c/state/log"
 					case $? in
 					0) out="SURVIVED${tab}SURVIVED $id/$mut by $kill: it passed" ;;
+					5) out="BAD${tab}BAD $where $id/$mut: $kill runs no test (its filter matches none?)" ;;
 					1) out="KILLED${tab}KILLED $id/$mut by $kill: $(first "$_c/state/log" "$kill")" ;;
 					3)
 						case $kill in

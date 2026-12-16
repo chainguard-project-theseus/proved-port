@@ -26,19 +26,23 @@
 #     of a crate VERUS_CRATES leaves out, a compiler error that quotes a
 #     kind's line, a build check that fails before the compiler, an
 #     equivalent mutant with no PASS that a KILL check of its list
-#     refuses;
-#   - an equivalent mutant with no PASS runs its list's KILL checks, and
-#     nothing when the list has none; a verus check with no MODULE
-#     verifies the whole crate;
+#     refuses, one in a list with no KILL check, a KILL with blanks
+#     around its words, a test check whose filter matches no test;
+#   - an equivalent mutant with no PASS runs its list's KILL checks; a
+#     verus check with no MODULE verifies the whole crate;
 #   - FILE#N/M replaces the Nth occurrence; a file with no final newline
 #     keeps none, and a FROM cannot match a newline it lacks; a name that
 #     ends a sentence in the theorem is found;
-#   - a check that writes into the copy does not reach the next mutant;
+#   - a check that writes into the copy, or takes away a file's run bit,
+#     does not reach the next mutant, and a PASS check's files do not
+#     reach the KILL check; a file git archive would leave out
+#     (export-ignore) is in the copy;
 #   - a check that fails on the unmutated copy exits 2, also when an
 #     earlier check reads stdin; a stash that fails exits 2;
 #   - --check reports a stale line, runs no cargo, and passes a good list;
 #   - --changed picks the lists whose list, theorem or FILE changed (a
-#     list alone, and with MUTANTS_DIR spelled ./dir/), and passes with
+#     list alone, and with MUTANTS_DIR spelled ./dir/; a FILE whose name
+#     git quotes), and passes with
 #     nothing to run;
 #   - MUTANTS_JOBS=2 gives the table one job gives, and the shards split
 #     the mutants between them (shard 0 prints the split);
@@ -104,6 +108,7 @@ verus)
 	echo "verification results:: 5 verified, 0 errors"
 	;;
 test)
+	case "$*" in *' -- nosuch') echo "running 0 tests"; echo "test result: ok. 0 passed; 0 failed"; exit 0 ;; esac
 	if grep -rq BROKEN_TEST src; then
 		echo "thread 'tests::one' panicked at src/a.rs:9:5:"
 		echo "test result: FAILED. 0 passed; 1 failed"
@@ -137,8 +142,12 @@ fn two() {
 }
 EOF
 printf 'fn three() {\n\tlet s = "a\\\\b";\n}\n' > src/b.rs
-mkdir -p data
+mkdir -p data ci
 printf abc > data/c.txt
+printf '#!/bin/sh\n' > ci/check.sh
+chmod +x ci/check.sh
+# git archive would leave data/c.txt out; the runner's copy keeps it.
+printf 'data/c.txt export-ignore\n' > .gitattributes
 cat > Makefile <<'EOF'
 both:
 	! { grep -q PART_ONE src/a.rs && grep -q PART_TWO src/a.rs; }
@@ -153,6 +162,13 @@ nth2:
 	! sed -n 6p src/a.rs | grep -q NTH
 nonl:
 	[ "$$(cat data/c.txt; echo .)" != abd. ]
+modes:
+	test -x ci/check.sh
+	chmod a-x ci/check.sh
+prepare:
+	touch prepared
+unprepared:
+	test ! -e prepared
 EOF
 theorem() { # ID MUTANT...: a theorem file whose Mutants section names them
 	f=verus/theorems/$1.md
@@ -333,7 +349,15 @@ row DOT d2 src/a.rs 'fn two' 'fn two /* BROKEN_TEST */' 'test core'
 row VCRATE v1 src/a.rs '    1' '    1 // BROKEN_PROOF' 'verus extra a'
 row VCRATE v2 src/a.rs '    1' '    1 // BROKEN_PROOF' 'verus core a'
 row VCRATE v3 src/a.rs 'fn one' 'fn one /* BROKEN_TEST */' 'test core' 'verus extra'
-theorem VCRATE v1 v2 v3
+row VCRATE v4 src/a.rs '    1' '    1 // BROKEN_PROOF' ' verus  extra a'
+theorem VCRATE v1 v2 v3 v4
+theorem MODES x1 x2
+row MODES x1 src/a.rs 'fn one' 'fn one /* harmless */' 'make modes'
+row MODES x2 src/a.rs 'fn two' 'fn two /* harmless */' 'make modes'
+theorem ORDER o1
+row ORDER o1 src/a.rs 'fn one' 'fn one /* harmless */' 'make unprepared' 'make prepare'
+theorem ZERO z1
+row ZERO z1 src/a.rs 'let x' 'let _x' 'equivalent: the name is unused' 'test core nosuch'
 theorem FAKE fk1 fk2 fk3 fk4
 row FAKE fk1 src/a.rs '    1' '    1 // FAKE' 'verus core a'
 row FAKE fk2 src/a.rs '    1' '    1 // FAKE' 'test core'
@@ -369,10 +393,10 @@ one UNKNOWN 1 'BAD verus/mutants/UNKNOWN.tsv:1 UNKNOWN/u1: unknown KILL: prove c
 	'BAD verus/mutants/UNKNOWN.tsv:2 UNKNOWN/u2: unknown KILL: verus' \
 	'BAD verus/mutants/UNKNOWN.tsv:3 UNKNOWN/u3: unknown PASS check: miri core'
 # An equivalent mutant with no PASS runs its list's KILL checks: none
-# here, so nothing runs. A verus check with no MODULE verifies the whole
-# crate.
+# here, so it is BAD and nothing runs. A verus check with no MODULE
+# verifies the whole crate.
 : > "$STUB_LOG"
-one EQNOPASS 0 'EQUIVALENT EQNOPASS/q1: the name is unused'
+one EQNOPASS 1 'BAD verus/mutants/EQNOPASS.tsv:1 EQNOPASS/q1: marked equivalent with no PASS, and its list has no KILL check to pass'
 [ ! -s "$STUB_LOG" ] || fail "EQNOPASS: an equivalent mutant in a list with no KILL check ran $(cat "$STUB_LOG")"
 # Here test core: its control, q1 and q2.
 : > "$STUB_LOG"
@@ -412,7 +436,14 @@ one DOT 0 "KILLED DOT/d2 by test core: thread 'tests::one' panicked at src/a.rs:
 export VERUS_CRATES='core  other'
 one VCRATE 1 'BAD verus/mutants/VCRATE.tsv:1 VCRATE/v1: KILL verus extra a: extra is not in VERUS_CRATES (core other), which make verus checks' \
 	'KILLED VCRATE/v2 by verus core a: error: postcondition not satisfied (src/a.rs:1:1)' \
-	'BAD verus/mutants/VCRATE.tsv:3 VCRATE/v3: PASS check verus extra: extra is not in VERUS_CRATES (core other), which make verus checks'
+	'BAD verus/mutants/VCRATE.tsv:3 VCRATE/v3: PASS check verus extra: extra is not in VERUS_CRATES (core other), which make verus checks' \
+	'BAD verus/mutants/VCRATE.tsv:4 VCRATE/v4: KILL  verus  extra a: extra is not in VERUS_CRATES (core other), which make verus checks'
+# A check that takes away a file's run bit does not reach the next
+# mutant; a PASS check's files do not reach the KILL check; a test check
+# whose filter matches no test is no pass.
+one MODES 1 'SURVIVED MODES/x1 by make modes: it passed' 'SURVIVED MODES/x2 by make modes: it passed'
+one ORDER 1 'SURVIVED ORDER/o1 by make unprepared: it passed'
+one ZERO 2 'mutants: test core nosuch runs no test on the unmutated copy (its filter matches none?)'
 unset VERUS_CRATES
 one FAKE 1 'BAD verus/mutants/FAKE.tsv:1 FAKE/fk1: verus core a fails before it checks anything (the mutant does not build? the kind build counts that): error: verification results:: 1 verified, 1 errors' \
 	'BAD verus/mutants/FAKE.tsv:2 FAKE/fk2: test core fails before it checks anything (the mutant does not build? the kind build counts that): error: verification results:: 1 verified, 1 errors' \
@@ -486,6 +517,9 @@ theorem B b1
 row B b1 src/b.rs 'fn three' 'fn three /* BROKEN_TEST */' 'test core'
 theorem C c1
 row C c1 src/a.rs 'fn two' 'fn two /* BROKEN_TEST */' 'test core'
+printf 'fn four() {}\n' > "src/caf$(printf '\303\251').rs"
+theorem D d1
+row D d1 "src/caf$(printf '\303\251').rs" 'fn four' 'fn four /* BROKEN_TEST */' 'test core'
 git init -q .
 git config user.email t@example.com
 git config user.name t
@@ -512,6 +546,12 @@ for d in verus/mutants ./verus/mutants/; do
 		fail "--changed, MUTANTS_DIR=$d: got = $got, want = one list run"
 	printf '%s\n' "$got" | grep -qx 'A a1 KILLED' || fail "--changed, MUTANTS_DIR=$d: A (its list changed) did not run: $got"
 done
+# A file whose name git quotes (core.quotePath) changed alone.
+b2=$(git rev-parse HEAD)
+printf '\n' >> "src/caf$(printf '\303\251').rs"
+commit quoted
+got=$(sh "$mut" --changed "$b2") || fail "--changed, a quoted name: got = exit $?: $got"
+printf '%s\n' "$got" | grep -qx 'D d1 KILLED' || fail "--changed: D (its FILE, a name git quotes, changed) did not run: $got"
 cd "$port"
 
 # Jobs and shards.
