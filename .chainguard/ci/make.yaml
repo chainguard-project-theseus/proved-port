@@ -222,9 +222,9 @@ checks:
       with a stub cargo and a stub kani.sh, each output spelled out:
       kills by verus, kani, test, build and make checks; several edits,
       escapes and the Nth of M occurrences; equivalent mutants and their
-      pass checks, a survivor, timeouts (a check that ignores TERM, one
+      pass checks, a survivor, a timeout, a check that ignores TERM, one
       that ends under its limit as the clock's second turns, one that
-      another signal ends, also as it confirms a kill); stale and no-op
+      another signal ends (also as it confirms a kill); stale and no-op
       edits, a check that does not reach the prover; kills the
       unmutated copy does not confirm (also where the KILL check uses
       up a PASS check's state); symbolic and hard links a check makes
