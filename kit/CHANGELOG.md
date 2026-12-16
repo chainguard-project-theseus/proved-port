@@ -136,9 +136,11 @@ where it reports drift.
   full name `kani.sh --list` prints, and that harness alone runs
   (Kani's `--exact`), not every harness whose name holds it, as
   `--harness` alone runs. Any other non-empty value, `yes` with no
-  `KANI_HARNESS`, and `yes` with a `--harness` in `KANI_FLAGS` or the
+  `KANI_HARNESS`, `yes` with a `--harness` in `KANI_FLAGS` or the
   arguments (`KANI_ARGS`), which would run another harness beside it,
-  exit 2. `proved-port.mk` exports it. kani.sh no longer expands a
+  and `yes` with a package selection there (`-p`, `--package`,
+  `--workspace`, `--all`, `--exclude`), which would run the harness of
+  that name in another crate too, exit 2. `proved-port.mk` exports it. kani.sh no longer expands a
   flag word as a file pattern (`set -f`), so that check reads the words
   the run passes on, wherever it runs. Under `KANI_FAIL_PATTERN` it
   prints each harness's `Checking harness` line once, also when Kani

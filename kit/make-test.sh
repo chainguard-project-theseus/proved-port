@@ -16,7 +16,8 @@
 #     verus` stops when the proofs fail, with no counter run;
 #   - the PROVED_PORT_VERSION and counter-version guards fail a target
 #     before it runs anything;
-#   - kani.sh runs with a stub cargo: crate selection, one harness,
+#   - kani.sh runs with a stub cargo: crate selection, one harness
+#     (with no other harness or package beside it under KANI_EXACT),
 #     shards, jobs, a failure, the fail pattern (each harness's line
 #     once, after `Thread N: ` too), the version check, a selection
 #     with no harnesses with and without KANI_NONE, one name in several
@@ -1242,6 +1243,25 @@ exact_other "--harness in ARGS"
 refuses "KANI_EXACT=yes with --harness= in ARGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
   sh "$k" --harness=m::other
 exact_other "--harness= in ARGS"
+# Nor a package selection, in any form, which would run the harness of
+# that name in another crate beside it.
+exact_pkg() { # WHAT WORD
+  grep -q "KANI_EXACT=yes runs KANI_HARNESS of one crate alone; KANI_FLAGS and ARGS select no package, not $2" "$tmp/out" ||
+    { cat "$tmp/out" >&2; fail "kani.sh KANI_EXACT=yes with $1: got = no message naming $2, want = one"; }
+  [ ! -s "$tmp/calls" ] || fail "kani.sh KANI_EXACT=yes with $1: got = $(cat "$tmp/calls"), want = no cargo call"
+}
+refuses "KANI_EXACT=yes with -p in ARGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  sh "$k" -p alpha
+exact_pkg "-p in ARGS" -p
+refuses "KANI_EXACT=yes with -pNAME in KANI_FLAGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  KANI_FLAGS="-Z stubbing -palpha" sh "$k"
+exact_pkg "-pNAME in KANI_FLAGS" -palpha
+refuses "KANI_EXACT=yes with --package= in KANI_FLAGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  KANI_FLAGS="--package=alpha" sh "$k"
+exact_pkg "--package= in KANI_FLAGS" --package=alpha
+refuses "KANI_EXACT=yes with --workspace in ARGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  sh "$k" --features q8 --workspace
+exact_pkg "--workspace in ARGS" --workspace
 refuses "KANI_JOBS with regular output" 2 KANI_JOBS=4 KANI_FORMAT=regular sh "$k"
 refuses "KANI_SHARD past KANI_SHARDS" 2 KANI_SHARD=3 KANI_SHARDS=2 sh "$k"
 refuses "KANI_SHARDS 0" 2 KANI_SHARD=0 KANI_SHARDS=0 sh "$k"
