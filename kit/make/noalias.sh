@@ -456,10 +456,18 @@ libdir() {
 # program to look up in PATH. The wrapper runs the caller's from rustc's
 # directory, which cargo sets to the workspace's root, so a relative one
 # is made absolute here, against the physical directory cargo would get.
+# pd is that directory, read with a sentinel after pwd's output: $(pwd -P)
+# alone drops trailing newlines, so a directory whose name ends in one
+# would be taken as another.
+nl='
+'
+pd=$(pwd -P && echo .) || refuse "cannot read the physical path of the directory it runs in"
+pd=${pd%.}
+pd=${pd%"$nl"}
 inner=${RUSTC_WORKSPACE_WRAPPER-}
 case $inner in
   /*) ;;
-  */* | *\\*) inner=$(pwd -P)/$inner ;;
+  */* | *\\*) inner=$pd/$inner ;;
 esac
 # A workspace wrapper the cargo configuration sets
 # (build.rustc-workspace-wrapper) is not run: the RUSTC_WORKSPACE_WRAPPER
@@ -483,16 +491,18 @@ esac
 # unset as well, cargo takes the account's home directory from the
 # password database, which a BusyBox guest may have no getent to read,
 # so that run is refused too, as is one whose CARGO_HOME (or HOME, when
-# it is the one taken), made absolute, holds a newline. A configuration
-# file already found here or above settles the refusal, and the home
-# configuration is then not looked up.
+# it is the one taken), made absolute, holds a newline, and one whose
+# physical directory (pd) holds a newline anywhere, at the end of a name
+# included, since the walk up from it could not name its parents. A
+# configuration file already found here or above settles the refusal,
+# and the home configuration is then not looked up.
 # lexical PATH: PATH as cargo takes it, from the physical directory when
 # it is relative, with `.` and `..` components dropped by name (`..` at
 # the root stays there).
 lexical() {
   case $1 in
     /*) set -- "$1" ;;
-    *) set -- "$(pwd -P)/$1" ;;
+    *) set -- "$pd/$1" ;;
   esac
   printf '%s\n' "$1" | awk -F/ '{
     n = 0
@@ -510,8 +520,16 @@ if [ -z "${RUSTC_WORKSPACE_WRAPPER+set}" ]; then
   wwset=
   [ -z "${CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER-}" ] || wwset=CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER
   # Cargo walks up from the physical directory it runs in, not from a
-  # path through a symlink.
-  d=$(pwd -P)
+  # path through a symlink. One whose physical path holds a newline is
+  # refused: dirname's output, read through $(...), would lose one at
+  # the end of a parent's name, and a relative CARGO_HOME made absolute
+  # against it would hold one too.
+  if [ -z "$wwset" ]; then
+    case $pd in
+      *"$nl"*) refuse "the physical path of the directory cargo starts in holds a newline, so noalias.sh cannot walk its parents for a cargo configuration file that could set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace: run it from a directory whose path has none, or set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own" ;;
+    esac
+  fi
+  d=$pd
   while [ -z "$wwset" ]; do
     for c in "$d/.cargo/config.toml" "$d/.cargo/config"; do
       [ -n "$wwset" ] || [ ! -e "$c" ] || wwset=$c
@@ -533,10 +551,8 @@ if [ -z "${RUSTC_WORKSPACE_WRAPPER+set}" ]; then
     fi
     case $ch in
       /*) ;;
-      *) ch=$(pwd -P)/$ch ;;
+      *) ch=$pd/$ch ;;
     esac
-    nl='
-'
     case $ch in
       *"$nl"*) refuse "$hv, as cargo takes it (from the physical directory when relative), holds a newline, so noalias.sh cannot tell whether a cargo home configuration there could set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace: set $hv to a path without one, or set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own" ;;
     esac

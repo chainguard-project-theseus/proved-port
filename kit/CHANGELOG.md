@@ -85,7 +85,8 @@ where it reports drift.
   it holds; neither `CARGO_HOME` nor `HOME` is set (cargo then reads
   the home directory from the password database, which noalias.sh does
   not look up); the `CARGO_HOME` or `HOME` taken, made absolute, holds
-  a newline; `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set; or
+  a newline, or the physical path of the directory it runs in does (at
+  the end of a name too); `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set; or
   `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>` has a `--config`. No
   port this repository holds has any of these in its own tree.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
