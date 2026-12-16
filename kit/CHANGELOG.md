@@ -119,8 +119,10 @@ where it reports drift.
 - kani.sh takes `KANI_EXACT=yes` (#284): `KANI_HARNESS` is then the
   full name `kani.sh --list` prints, and that harness alone runs
   (Kani's `--exact`), not every harness whose name holds it, as
-  `--harness` alone runs. Any other non-empty value, or `yes` with no
-  `KANI_HARNESS`, exits 2. `proved-port.mk` exports it.
+  `--harness` alone runs. Any other non-empty value, `yes` with no
+  `KANI_HARNESS`, and `yes` with a `--harness` in `KANI_FLAGS` or the
+  arguments (`KANI_ARGS`), which would run another harness beside it,
+  exit 2. `proved-port.mk` exports it.
 - The counter's lockfile (`kit/count/Cargo.lock`) moves its crates to
   their latest compatible releases: hashbrown 0.17.1 to 0.17.2, itoa
   1.0.18 to 1.0.19, memchr 2.8.3 to 2.8.4, serde, serde_core and

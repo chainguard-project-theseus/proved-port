@@ -38,7 +38,8 @@
 #   KANI_EXACT         `yes`: KANI_HARNESS is the full name that --list
 #                      prints, and that harness alone runs (--exact), not
 #                      every one whose name holds it; any other value
-#                      exits 2, and so does `yes` with no KANI_HARNESS
+#                      exits 2, and so does `yes` with no KANI_HARNESS or
+#                      with a --harness in KANI_FLAGS or ARGS
 #   KANI_SHARDS        split every harness of the selected crates into
 #   KANI_SHARD         this many shards and run shard KANI_SHARD (1 to
 #                      KANI_SHARDS) of them, each by its full name
@@ -139,6 +140,17 @@ case "$exact" in
   yes) [ -n "$harness" ] || usage "KANI_EXACT=yes runs KANI_HARNESS by its full name; KANI_HARNESS is empty" ;;
   *) usage "KANI_EXACT is yes (KANI_HARNESS is a full name) or empty, not $exact" ;;
 esac
+# That harness alone: a --harness in the flags or the arguments would
+# run another one beside it.
+if [ "$exact" = yes ]; then
+  # The flags are split as run() splits them.
+  # shellcheck disable=SC2086
+  for w in ${KANI_FLAGS:-} "$@"; do
+    case "$w" in
+      --harness | --harness=*) usage "KANI_EXACT=yes runs KANI_HARNESS alone; KANI_FLAGS and ARGS give no other --harness, not $w" ;;
+    esac
+  done
+fi
 case "$only$exclude$harness" in
   *[[:space:]]*) usage "KANI_ONLY, KANI_EXCLUDE and KANI_HARNESS each name one" ;;
 esac

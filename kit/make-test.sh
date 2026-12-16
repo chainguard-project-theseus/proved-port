@@ -1193,6 +1193,25 @@ grep -q 'KANI_EXACT=yes runs KANI_HARNESS by its full name; KANI_HARNESS is empt
 refuses "a KANI_EXACT other than yes" 2 KANI_CRATES=alpha KANI_HARNESS=a_one KANI_EXACT=1 sh "$k"
 grep -q 'KANI_EXACT is yes (KANI_HARNESS is a full name) or empty, not 1' "$tmp/out" ||
   { cat "$tmp/out" >&2; fail "kani.sh KANI_EXACT=1: got = no message, want = one"; }
+# KANI_EXACT=yes runs that harness alone: another --harness, in the
+# flags or the arguments, in either form, is refused before cargo runs.
+exact_other() { # WHAT
+  grep -q "KANI_EXACT=yes runs KANI_HARNESS alone; KANI_FLAGS and ARGS give no other --harness, not --harness" "$tmp/out" ||
+    { cat "$tmp/out" >&2; fail "kani.sh KANI_EXACT=yes with $1: got = no message naming the --harness, want = one"; }
+  [ ! -s "$tmp/calls" ] || fail "kani.sh KANI_EXACT=yes with $1: got = $(cat "$tmp/calls"), want = no cargo call"
+}
+refuses "KANI_EXACT=yes with --harness in KANI_FLAGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  KANI_FLAGS="-Z stubbing --harness m::other" sh "$k"
+exact_other "--harness in KANI_FLAGS"
+refuses "KANI_EXACT=yes with --harness= in KANI_FLAGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  KANI_FLAGS="--harness=m::other" sh "$k"
+exact_other "--harness= in KANI_FLAGS"
+refuses "KANI_EXACT=yes with --harness in ARGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  sh "$k" --features q8 --harness m::other
+exact_other "--harness in ARGS"
+refuses "KANI_EXACT=yes with --harness= in ARGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  sh "$k" --harness=m::other
+exact_other "--harness= in ARGS"
 refuses "KANI_JOBS with regular output" 2 KANI_JOBS=4 KANI_FORMAT=regular sh "$k"
 refuses "KANI_SHARD past KANI_SHARDS" 2 KANI_SHARD=3 KANI_SHARDS=2 sh "$k"
 refuses "KANI_SHARDS 0" 2 KANI_SHARD=0 KANI_SHARDS=0 sh "$k"
