@@ -36,33 +36,44 @@ where it reports drift.
   verus-count` pass it while `VERUS_SUMMARY` is non-empty, its default.
 - Proof mutants run from a list in the port's tree (#284). The package
   installs `make/mutants.sh`, and `proved-port.mk` has `make
-  verus-mutants` and `make verus-mutants-check`. A theorem's mutants
+  verus-mutants`, `make verus-mutants-all` (every list, whatever the
+  Makefile's `MUTANTS_BASE`, `VERUS_BASE` or `MUTANTS_ARGS` select) and
+  `make verus-mutants-check`. A theorem's mutants
   are `verus/mutants/<ID>.tsv` beside `verus/theorems/<ID>.md`, one
   tab-separated line per edit: `MUTANT FILE FROM TO KILL [PASS]`, with
   `FILE#N/M` for the Nth of M occurrences of FROM, `\n`, `\t` and `\\`
   in FROM and TO, and several lines with one MUTANT for a mutant of
-  several edits. KILL is `verus CRATE [MODULE]` (a focused `cargo verus
+  several edits; FILE is a file git tracks, and no symbolic link. KILL is `verus CRATE [MODULE]` (a focused `cargo verus
   focus` run with the port's `VERUS_CARGO_FLAGS`, `VERUS_FLAGS` and
   `VERUS_THREADS` reports an error; CRATE one of `VERUS_CRATES` when it
   is set), `kani CRATE HARNESS` (kani.sh with `KANI_HARNESS` and the
   port's `KANI_ARGS`), `test CRATE [FILTER]` (a test fails, after the
   crate compiled; to pass, at least one test must run), `build CRATE` (the compiler refuses it: cargo's
   `could not compile`), `make TARGET`, or `equivalent: REASON`; PASS
-  names checks the mutant must pass first, and an equivalent mutant
+  names checks the mutant must pass first (a PASS that names none is
+  BAD), and an equivalent mutant
   with no PASS must pass its list's KILL checks (BAD when the list has
   none). The runner checks the tracked tree out to a copy, runs each
   distinct check once on the unmutated copy (exit 2 if one fails), then
   each mutant, each of its checks on a freshly mutated copy, under
-  `MUTANTS_TIMEOUT` seconds (1800), with stdin from `/dev/null`; after
-  each control run and each check it puts the copy back as the tree
-  has it (files and run bits restored, files a check created deleted)
-  and compares it. It prints `KILLED`, `SURVIVED`,
+  `MUTANTS_TIMEOUT` seconds (1800), with stdin from `/dev/null`, in a
+  session of its own (setsid) that is sent TERM at the limit and KILL
+  5 seconds later, and whose processes are all killed when the check
+  ends; after each control run and each check it puts the copy back as
+  the tree has it (files, modes and symbolic links restored, files a
+  check created deleted) and compares it. A kill is confirmed by
+  running the same check again on the unmutated copy right after: a
+  check that refuses that copy too (state it keeps outside the copy,
+  such as a shared `CARGO_TARGET_DIR`) makes the mutant BAD, not
+  KILLED, so each killed mutant costs one more run. It needs git,
+  setsid and a `timeout` that takes `-k`. It prints `KILLED`, `SURVIVED`,
   `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
   mutant and outcome, and a summary naming the commit and tree, and
   exits 0 only when every mutant is killed by its KILL or equivalent.
   `MUTANTS_BASE=<rev>`, else `VERUS_BASE=<rev>` (not `none`), runs
   only the lists a change since it touches (the list, its theorem
-  file, or a file it edits); `MUTANTS_JOBS`
+  file, or a file it edits; a renamed file counts under both names);
+  `MUTANTS_JOBS`
   runs mutants at once in their own copies, and
   `MUTANTS_SHARD`/`MUTANTS_SHARDS` split them. Every mutant must be
   named in its theorem's `## Mutants` section. `make
@@ -77,8 +88,10 @@ where it reports drift.
   `MUTANTS_SHARD` gives that check no call line.
 - A requested check template of its own,
   `templates/.chainguard/requested/mutants-all.yaml` (#284), which a
-  port copies into `.chainguard/ci`: `mutants-all` runs every list in
-  two shards on request only (`ci/run:mutants-all`), with no call
+  port copies into `.chainguard/ci`: `mutants-all` runs `make
+  verus-mutants-all`, every list whatever the Makefile's
+  `MUTANTS_BASE`, `VERUS_BASE` or `MUTANTS_ARGS` select, in two shards
+  on request only (`ci/run:mutants-all`), with no call
   line. It lives apart from `templates/.chainguard/ci`, whose checks
   calls-test still holds to a call line for every kit target, and its
   own test, `TestRequestedMutantsAll` (run by `kit-calls-test.sh` over

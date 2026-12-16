@@ -121,9 +121,10 @@ tables and the Kani records is kit step 2 (`kit/PLAN.md`).
 The Chainguard Checks files a port's repository needs: its checks, its
 development and deps-agent environments, its reviewer and its code
 owners, and the Claude Code settings that give its sessions the
-proved-c-port skill. Each copies to the same path in the port (Checks
-and Claude Code read them only at the repository root, so the copies
-here run nothing). They come from
+proved-c-port skill. Each copies to the same path in the port, except
+`.chainguard/requested/mutants-all.yaml`, which goes to the port's
+`.chainguard/ci/mutants-all.yaml` (Checks and Claude Code read them
+only at the repository root, so the copies here run nothing). They come from
 chainguard-project-theseus/challoc main at `6268155e` (#688 merged) with
 #689 (`2e452c18`), and from the PCRE2, zlib and Expat ports, which
 are developed in private repositories.
@@ -134,7 +135,7 @@ are developed in private repositories.
 | `.chainguard/ci/test.yaml` | cargo test and `ci/abi.sh` on amd64 and arm64; msrv on the `rust-version` toolchain | the PCRE2, Expat and zlib ports |
 | `.chainguard/ci/verus.yaml` | `verus` and `kani` against the pull request's base; `verus-main` and `kani-main` on main, `verus-main` against the start of the push; one architecture (large-arm64, 60 and 30 minutes) by default, with a commented `verus-amd64` for proved code that differs by target | the PCRE2 port, challoc, the Expat port; `verus-amd64` as challoc's `verus-arm64` |
 | `.chainguard/ci/mutants.yaml` | the proof mutants (`make verus-mutants`, the kit's `mutants.sh`): `mutants` on the lists a pull request touches, `mutants-check` (`make verus-mutants-check`, no cargo) on every pull request, both call checks in `ci/kit-calls.rules`; verus.yaml's packages and class, with a commented `mutants-amd64` | the libxml2 port's interim check (its lists in `verus/mutants/<ID>.tsv`) |
-| `.chainguard/requested/mutants-all.yaml` | copied to the port's `.chainguard/ci/mutants-all.yaml`: `mutants-all`, `make verus-mutants` over every list in two shards, on request only (`ci/run:mutants-all`), with no call line; mutants.yaml's packages. Kept out of `.chainguard/ci` here, whose checks calls-test holds to a call line for every kit target; its own test is calls-test's `TestRequestedMutantsAll`, run by `kit-calls-test.sh` | the libxml2 port's interim check |
+| `.chainguard/requested/mutants-all.yaml` | copied to the port's `.chainguard/ci/mutants-all.yaml`: `mutants-all`, `make verus-mutants-all` over every list in two shards, whatever the Makefile's `MUTANTS_BASE`, `VERUS_BASE` or `MUTANTS_ARGS` select, on request only (`ci/run:mutants-all`), with no call line; mutants.yaml's packages. Kept out of `.chainguard/ci` here, whose checks calls-test holds to a call line for every kit target; its own test is calls-test's `TestRequestedMutantsAll`, run by `kit-calls-test.sh` | the libxml2 port's interim check |
 | `.chainguard/ci/fuzz.yaml` | `fuzz`, `fuzz-diff` and `fuzz-abi` on request, each fuzzer after its self-test; `known-citations` on every pull request | the PCRE2 and Expat ports |
 | `.chainguard/ci/conformance.yaml` | the deviations ratchet on both architectures; `differential` on request | the PCRE2, zlib and Expat ports |
 | `.chainguard/ci/consumers.yaml` | one instance per consumer, on request | the PCRE2, zlib and Expat ports |
