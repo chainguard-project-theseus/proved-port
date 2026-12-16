@@ -454,6 +454,17 @@ for b in $builds; do
   # and readonly only when it optimizes, so with opt-level 0 (a profile,
   # or CARGO_PROFILE_RELEASE_OPT_LEVEL) no &mut self would be noalias,
   # and the run would pass on IR that shows nothing.
+  # Only IR this build wrote is scanned: files newer than a stamp made
+  # just before it. The cleanup above skips an out directory with no
+  # lib-CRATE fingerprint (as a build interrupted after rustc wrote its
+  # IR leaves it), and cargo then builds the library there again, so an
+  # earlier CRATE.ll there would otherwise outrank this build's
+  # .rcgu.ll files. test -nt (busybox's, as find -newer) compares whole
+  # seconds, so the build starts a second after the stamp: a file
+  # written before the stamp is never newer than it, one written by the
+  # build always is.
+  : >"$work/stamp"
+  sleep 1
   # shellcheck disable=SC2086 # the flags are word lists
   CARGO_PROFILE_RELEASE_LTO=false CARGO_TARGET_DIR=$target cargo rustc --release --locked --lib -q ${NOALIAS_CARGO_FLAGS-} $flags -- --emit=llvm-ir -C no-prepopulate-passes -C opt-level=3
   # The IR, for each target the build names (release, or
@@ -461,7 +472,7 @@ for b in $builds; do
   # directories: CRATE[-HASH].ll, or with several codegen units one
   # CRATE[-HASH].*.rcgu.ll each, chosen for each target on its own,
   # since two targets may differ in codegen units. Only this build's are
-  # left.
+  # taken (newer than the stamp).
   # Each target is scanned on its own and must pass on its own: its own
   # &mut self witness, its own noundef, since targets may differ in
   # rustflags and cfg. One line of $work/targets per target with IR: its
@@ -473,7 +484,7 @@ for b in $builds; do
     for deps in "$rel/deps" "$rel/build"/*/*/out; do
       libdir "$deps" || continue
       for f in "$deps/$crate".ll "$deps/$crate"-*.ll "$deps/$crate".*.rcgu.ll; do
-        [ -s "$f" ] || continue
+        [ -s "$f" ] && [ "$f" -nt "$work/stamp" ] || continue
         case ${f##*/} in
           *.rcgu.ll) units=$units${units:+ }$f ;;
           *) whole=$whole${whole:+ }$f ;;

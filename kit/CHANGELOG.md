@@ -26,7 +26,11 @@ where it reports drift.
   directories of the library's units (those whose fingerprint has a
   `lib-CRATE` file) as well as `deps/`, so an older cargo works as
   before. A build script's `OUT_DIR`, a sibling there, is neither
-  scanned nor cleared.
+  scanned nor cleared. Only IR the run's own build wrote (newer than a
+  stamp it makes a second before the build) is scanned, so an earlier
+  build's `CRATE.ll` left in an out directory with no fingerprint (an
+  interrupted build) cannot decide the verdict; each build takes a
+  second longer.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
   and later pass every rustc themselves,
   `--force-warn=unused_crate_dependencies` (which leaves unsafe_code's

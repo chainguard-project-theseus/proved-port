@@ -26,6 +26,9 @@
 #   - a release profile with several codegen units (one .ll file per
 #     unit) gives the same verdicts, and an earlier run's single .ll in
 #     the same target directory is not scanned;
+#   - an earlier build's clean whole-crate .ll left in the library's out
+#     directory with its fingerprint gone is not scanned either: with
+#     several codegen units and the type Unpin, the run fails;
 #   - a rerun in the same target directory builds the library again and
 #     gives the same verdict;
 #   - NOALIAS_CARGO_FLAGS reach cargo: from the fixture's parent, with
@@ -297,6 +300,36 @@ run stale 0 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_BUILDS='plain pin' NOA
 has stale "plain: ${clean#default: }"
 ! ir "$fx/target/noalias-plain/release" noalias_fx.ll || fail "stale: an earlier run's noalias_fx.ll is still there"
 echo "ok an earlier run's IR is not scanned"
+
+# An earlier build's clean whole-crate noalias_fx.ll left in the
+# library's out directory with no fingerprint (a build interrupted after
+# rustc wrote its IR): noalias.sh's cleanup skips that directory, and
+# cargo builds the library there again. With the type Unpin and several
+# codegen units, the run must fail on this build's .rcgu.ll files, not
+# pass on the old .ll. With a cargo before 1.100 (no such out
+# directory) the file goes in deps/, and the case holds as well.
+lib yes
+run gap-whole 0 NOALIAS_TARGET_DIR="$tmp/gap-whole-target"
+has gap-whole "$clean"
+for _f in "$tmp/gap-whole-target/noalias-default/release/deps/noalias_fx.ll" \
+  "$tmp/gap-whole-target/noalias-default/release/build/noalias-fx"/*/out/noalias_fx.ll; do
+  [ ! -s "$_f" ] || cp "$_f" "$tmp/clean.ll"
+done
+[ -s "$tmp/clean.ll" ] || fail "gap: no whole-crate noalias_fx.ll from the clean run"
+run gap-units 0 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/gap-target"
+has gap-units "$clean"
+_out=
+for _fp in "$tmp/gap-target/noalias-default/release/build/noalias-fx"/*/fingerprint/lib-noalias_fx; do
+  [ -e "$_fp" ] || continue
+  _out=${_fp%/fingerprint/*}/out
+  rm -rf "${_fp%/*}"
+done
+[ -n "$_out" ] || _out=$tmp/gap-target/noalias-default/release/deps
+cp "$tmp/clean.ll" "$_out/noalias_fx.ll"
+lib no
+run gap 1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/gap-target"
+has gap "$flagged"
+echo "ok an earlier build's IR in an out directory with no fingerprint is not scanned"
 
 # An rlib alone: cargo names the IR noalias_fx-HASH.ll.
 lib no
