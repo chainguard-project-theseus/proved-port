@@ -232,7 +232,9 @@ checks:
       out of the copy, and a link out that it replaces with a
       directory, among them), hard links a check makes to files out of
       the copy, and untracked files, malformed lines, a
-      mutant its theorem does not name, a failing control run, --check,
+      mutant its theorem does not name, a failing control run (also
+      one that fails only when run again, after every check ran once),
+      --check,
       --changed and renames, jobs, shards and usage, with BusyBox's
       tools.
     trigger: [presubmit, postsubmit]

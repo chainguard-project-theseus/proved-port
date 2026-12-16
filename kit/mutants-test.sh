@@ -13,7 +13,8 @@
 #   - a list whose mutants are all killed or equivalent passes: verus,
 #     test, kani, build and make kills, a PASS check that passes first,
 #     a mutant of two edits (one of them spanning lines, with \n, \t and
-#     \\ escapes), FILE#N/M, the control pass of each distinct check, the
+#     \\ escapes), FILE#N/M, the two control passes of each distinct
+#     check (once each, then each again after all of them), the
 #     flags the make variables give (KANI_ARGS among them), the summary
 #     naming the head, and the port's files left as they were;
 #   - each failing outcome on its own: a survivor, a timeout, a stale or
@@ -32,10 +33,13 @@
 #     around its words, a test check whose filter matches no test, a
 #     FILE that is a symbolic link (one that points out of the port:
 #     its target stays as it was) or that git does not track, a PASS of
-#     `;` and blanks alone, a KILL check that refuses the unmutated copy
-#     too (a PASS check left a file in CARGO_TARGET_DIR, also one the
-#     KILL check uses up as it refuses), a PASS check that refuses the
-#     unmutated copy, run again before the KILL check that refused,
+#     `;` and blanks alone, a check that refuses the unmutated copy on
+#     its second control run (a PASS check left a file in
+#     CARGO_TARGET_DIR, also one the KILL check uses up as it refuses,
+#     and a check that passes and refuses by turns), a KILL check that
+#     refuses the unmutated copy too, from a file it left as it refused,
+#     a PASS check that refuses the unmutated copy, run again before
+#     the KILL check that refused,
 #     a check that ignores TERM (it and its child are killed at the
 #     limit), a make check that a signal ends;
 #   - a check that ends under its limit while date moves is no timeout,
@@ -214,6 +218,12 @@ consume:
 	if [ -e "$$CARGO_TARGET_DIR/pending" ]; then mv "$$CARGO_TARGET_DIR/pending" "$$CARGO_TARGET_DIR/consumed"; exit 1; fi
 markfail:
 	if grep -q MARKFAIL src/a.rs; then mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/prepared"; exit 1; fi
+toggle:
+	if [ -e "$$CARGO_TARGET_DIR/toggled" ]; then mv "$$CARGO_TARGET_DIR/toggled" "$$CARGO_TARGET_DIR/untoggled"; exit 1; fi
+	mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/toggled"
+sticky:
+	if grep -q STICKY src/a.rs; then mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/stuck"; exit 1; fi
+	test ! -e "$$CARGO_TARGET_DIR/stuck"
 nestswap:
 	test -f nest/cache
 	mv nest nest.gone && mkdir nest && ln -s ../Makefile nest/cache
@@ -274,6 +284,7 @@ control: kani core check_one passes
 control: build core passes
 control: make both passes
 control: test core passes
+control: each check passes again, run after all of them
 KILLED GOOD/g1 by verus core a: error: postcondition not satisfied (src/a.rs:1:1)
 KILLED GOOD/g2 by test core one: thread 'tests::one' panicked at src/a.rs:9:5:
 KILLED GOOD/g3 by kani core check_one: Failed Checks: assertion failed: x == 1 File: \"src/a.rs\", line 2
@@ -458,6 +469,10 @@ theorem CONSUME cs1
 row CONSUME cs1 src/a.rs 'fn one' 'fn one /* harmless */' 'make consume' 'make pend'
 theorem MARKFAIL mf1
 row MARKFAIL mf1 src/a.rs 'fn one' 'fn one /* MARKFAIL */' 'make markfail' 'make unprepared-target'
+theorem TOGGLE tg1
+row TOGGLE tg1 src/a.rs 'fn one' 'fn one /* harmless */' 'make toggle'
+theorem STICKY sk1
+row STICKY sk1 src/a.rs 'fn one' 'fn one /* STICKY */' 'make sticky'
 mkdir "$tmp/nestout"
 printf 'keep\n' > "$tmp/nestout/cache"
 ln -s "$tmp/nestout" nest
@@ -572,11 +587,11 @@ one UNKNOWN 1 'BAD verus/mutants/UNKNOWN.tsv:1 UNKNOWN/u1: unknown KILL: prove c
 : > "$STUB_LOG"
 one EQNOPASS 1 'BAD verus/mutants/EQNOPASS.tsv:1 EQNOPASS/q1: marked equivalent with no PASS, and its list has no KILL check to pass'
 [ ! -s "$STUB_LOG" ] || fail "EQNOPASS: an equivalent mutant in a list with no KILL check ran $(cat "$STUB_LOG")"
-# Here test core: its control, q1, q2, and q2's kill confirmed on the
-# unmutated copy.
+# Here test core: its two control runs, q1, q2, and q2's kill confirmed
+# on the unmutated copy.
 : > "$STUB_LOG"
 one EQLIST 0 'EQUIVALENT EQLIST/q1: the name is unused' "KILLED EQLIST/q2 by test core: thread 'tests::one' panicked at src/a.rs:9:5:"
-[ "$(grep -c '^cargo test --locked -p core ' "$STUB_LOG")" -eq 4 ] || fail "EQLIST: got = $(cat "$STUB_LOG"), want = test core four times"
+[ "$(grep -c '^cargo test --locked -p core ' "$STUB_LOG")" -eq 5 ] || fail "EQLIST: got = $(cat "$STUB_LOG"), want = test core five times"
 one EQNOKILL 1 "BAD verus/mutants/EQNOKILL.tsv:1 EQNOKILL/e1: marked equivalent, but refused by test core, a KILL check of its list: thread 'tests::one' panicked at src/a.rs:9:5:"
 one VNOMOD 0 'KILLED VNOMOD/v1 by verus core: error: postcondition not satisfied (src/a.rs:1:1)'
 grep -q '^cargo verus focus --locked -p core -- *CARGO' "$STUB_LOG" || fail "VNOMOD: got = $(cat "$STUB_LOG"), want = cargo verus focus with no --verify-only-module"
@@ -623,13 +638,22 @@ one MODES 1 'SURVIVED MODES/x1 by make modes: it passed' 'SURVIVED MODES/x2 by m
 one ORDER 1 'SURVIVED ORDER/o1 by make unprepared: it passed'
 one ZERO 2 'mutants: test core nosuch runs no test on the unmutated copy (its filter matches none?)'
 # A file a PASS check leaves in CARGO_TARGET_DIR, outside the copy, makes
-# the KILL check refuse the unmutated copy too: no kill.
-one TSTATE 1 'BAD verus/mutants/TSTATE.tsv:1 TSTATE/ts1: make unprepared-target refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): (no error line)'
+# the KILL check refuse the unmutated copy: the control's second round,
+# each check again after all of them ran, finds it before any mutant.
+again='passes on the unmutated copy, but run there again, after each check ran once, it fails: (no error line): a check gives one answer on one tree, else a kill it confirms may not be the mutant'"'"'s (state it or another check keeps outside the copy?)'
+one TSTATE 2 'control: make unprepared-target passes' 'control: make prepare-target passes' "mutants: make unprepared-target $again"
 # A KILL check that refuses the state a PASS check left, and uses it up:
-# the KILL check alone again would pass the unmutated copy, but the
-# confirmation runs the PASS check first, as the mutant ran, so it is no
-# kill either.
-one CONSUME 1 'BAD verus/mutants/CONSUME.tsv:1 CONSUME/cs1: make consume refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): (no error line)'
+# the same, though it would pass the unmutated copy a third time.
+one CONSUME 2 "mutants: make consume $again"
+# A check that leaves a file in CARGO_TARGET_DIR as it passes, and
+# refuses and takes it away when it finds it: after its control run it
+# would refuse a mutant it never read, and pass the confirmation right
+# after; its second control run refuses.
+one TOGGLE 2 'control: make toggle passes' "mutants: make toggle $again"
+! printf '%s\n' "$got" | grep -q '^KILLED' || fail "TOGGLE: a mutant was killed: $got"
+# A KILL check that refuses the mutant and leaves state outside the copy
+# that makes it refuse the unmutated copy too: no kill.
+one STICKY 1 'BAD verus/mutants/STICKY.tsv:1 STICKY/sk1: make sticky refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): (no error line)'
 # A KILL check that leaves state outside the copy as it refuses: the
 # PASS check run again before it refuses the unmutated copy, so the
 # kill is not confirmed.

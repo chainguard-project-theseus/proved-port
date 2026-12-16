@@ -56,7 +56,10 @@ where it reports drift.
   BAD), and an equivalent mutant
   with no PASS must pass its list's KILL checks (BAD when the list has
   none). The runner checks the tracked tree out to a copy, runs each
-  distinct check once on the unmutated copy (exit 2 if one fails), then
+  distinct check once on the unmutated copy, then each once more after
+  all of them ran (exit 2 if one fails either time: a check whose
+  answer turns on state an earlier run left outside the copy would
+  make kills that are not the mutant's), then
   each mutant, each of its checks on a freshly mutated copy, under
   `MUTANTS_TIMEOUT` seconds (1800), with stdin from `/dev/null`, in a
   session of its own (setsid) that is sent TERM at the limit and KILL

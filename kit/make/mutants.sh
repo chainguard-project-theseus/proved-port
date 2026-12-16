@@ -95,6 +95,9 @@
 # MUTANTS_WORK (default
 # mktemp's, TMPDIR or /tmp), runs each distinct check of the selected
 # mutants once on the unmutated copy (each must pass, else exit 2), then
+# each once more, in the same order (each must pass again, else exit 2:
+# a check whose answer turns on state an earlier run left outside the
+# copy would make kills that are not the mutant's), then
 # for each mutant: applies its edits, fails it when a FROM does not
 # occur as stated, an edit changes nothing or its edits together leave
 # every file as it was, runs PASS and then KILL, each check under its
@@ -924,26 +927,45 @@ if [ "$nidx" -gt 0 ]; then
 	c1=$(copy 1) || { echo "mutants: cannot copy the tree" >&2; exit 2; }
 	# Each distinct check, once on the unmutated copy, with no limit:
 	# the first build is the long one, and the check's own timeout holds.
+	# Then each once more, in the same order, after all of them ran: a
+	# check whose answer turns on what an earlier passing run left
+	# outside the copy (in CARGO_TARGET_DIR, which worker 1 goes on
+	# with, or elsewhere) would refuse a mutant it never read, and its
+	# confirmation right after, in the state that refusal left, could
+	# pass. Such a check fails here, before any mutant.
 	while IFS="$us" read -r _ _ _ _ ckill cpass _; do
 		case $ckill in equivalent:*) ;; *) printf '%s\n' "$ckill" ;; esac
 		[ -z "$cpass" ] || passes "$cpass"
 	done < "$tmp/index" | awk '!seen[$0]++' > "$tmp/checks"
-	while IFS= read -r ch; do
-		CARGO_TARGET_DIR=$c1/target _tmo=0 run "$c1/tree" "$ch" "$tmp/control.log"
-		rc=$?
-		if [ "$rc" -eq 5 ]; then
-			echo "mutants: $ch runs no test on the unmutated copy (its filter matches none?)" >&2
-			exit 2
-		fi
-		if [ "$rc" -ne 0 ]; then
-			echo "mutants: $ch fails on the unmutated copy: $(first "$tmp/control.log" "$ch")" >&2
-			tail -n 40 "$tmp/control.log" >&2
-			exit 2
-		fi
-		echo "control: $ch passes"
-		# What a check wrote into the tree goes before the next one.
-		clean "$c1/tree" "$c1/state" || { echo "mutants: cannot put the copy back after the control run of $ch" >&2; exit 2; }
-	done < "$tmp/checks"
+	for round in 1 2; do
+		while IFS= read -r ch; do
+			CARGO_TARGET_DIR=$c1/target _tmo=0 run "$c1/tree" "$ch" "$tmp/control.log"
+			rc=$?
+			if [ "$round" -eq 2 ] && [ "$rc" -ne 0 ]; then
+				if [ "$rc" -eq 5 ]; then
+					why="runs no test"
+				else
+					why="fails: $(first "$tmp/control.log" "$ch")"
+				fi
+				echo "mutants: $ch passes on the unmutated copy, but run there again, after each check ran once, it $why: a check gives one answer on one tree, else a kill it confirms may not be the mutant's (state it or another check keeps outside the copy?)" >&2
+				tail -n 40 "$tmp/control.log" >&2
+				exit 2
+			fi
+			if [ "$rc" -eq 5 ]; then
+				echo "mutants: $ch runs no test on the unmutated copy (its filter matches none?)" >&2
+				exit 2
+			fi
+			if [ "$rc" -ne 0 ]; then
+				echo "mutants: $ch fails on the unmutated copy: $(first "$tmp/control.log" "$ch")" >&2
+				tail -n 40 "$tmp/control.log" >&2
+				exit 2
+			fi
+			[ "$round" -eq 2 ] || echo "control: $ch passes"
+			# What a check wrote into the tree goes before the next one.
+			clean "$c1/tree" "$c1/state" || { echo "mutants: cannot put the copy back after the control run of $ch" >&2; exit 2; }
+		done < "$tmp/checks"
+	done
+	[ ! -s "$tmp/checks" ] || echo "control: each check passes again, run after all of them"
 fi
 
 # fresh: in worker, before each check of a mutant but its first, the
