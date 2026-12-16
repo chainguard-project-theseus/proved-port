@@ -87,8 +87,24 @@ where it reports drift.
   `Checking harness` lines): a filter in a Cargo.toml's kani flags that
   adds a harness, a package selection there that checks another crate's
   harness of that name too, or KANI_ARGS that print no such line
-  (`--quiet`, `--log-file`), make the mutant BAD and stop the control. It needs git and
-  setsid. It prints `KILLED`, `SURVIVED`,
+  (`--quiet`, `--log-file`), make the mutant BAD and stop the control.
+  A check answers for the crate it names, in its own copy, built in that
+  copy's target directory: the run stops with exit 2 before any check
+  on a setting that would have it answer for another crate too, read a
+  tree outside its copy or build where the copies meet, when a check of
+  the kind that takes the setting runs. That is a package selection
+  (`-p`, also in a cluster such as `-vp`, `--package`, `--workspace`,
+  `--all`, `--exclude`), a `--target-dir`, or a `--manifest-path` that
+  is absolute or has a `..` part, in `MUTANTS_CARGO_FLAGS` (test and
+  build checks), `VERUS_CARGO_FLAGS` (verus checks), `KANI_FLAGS` or
+  `KANI_ARGS` (kani checks); for kani checks also a `--harness` or any
+  `--manifest-path` there, a `KANI_MANIFEST` outside the copy, and
+  `package`, `target-dir` or `manifest-path` in the kani flags
+  (`workspace.metadata.kani.flags`, `package.metadata.kani.flags`,
+  `kani.flags`, in any form TOML writes them) of the manifest Kani
+  reads, `KANI_MANIFEST` or else `Cargo.toml`, which Kani puts before
+  kani.sh's flags; a manifest it cannot read as TOML stops it too.
+  It needs git and setsid. It prints `KILLED`, `SURVIVED`,
   `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
   mutant and outcome, and a summary naming the commit and tree, and
   exits 0 only when every mutant is killed by its KILL or equivalent.
@@ -191,6 +207,13 @@ where it reports drift.
    checks read beyond the list, its theorem and its FILEs (a spec in
    another file, a test, the Makefile) selects no list: run `make
    verus-mutants VERUS_BASE=none` for it.
+6. The runner stops, with exit 2 and a line naming it, on a setting a
+   check cannot take (the header of
+   `/usr/share/proved-port/make/mutants.sh` lists them). A port whose
+   `make verus` needs `--workspace` or `--target-dir` in
+   `VERUS_CARGO_FLAGS` runs the mutants with `VERUS_CARGO_FLAGS` given
+   without it on the command line; a port whose manifest sets `package`
+   in its kani flags names those crates in `KANI_CRATES` instead.
 
 ## 0.4.13
 

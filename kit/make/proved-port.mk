@@ -394,6 +394,14 @@ export KANI_CRATES KANI_FLAGS KANI_LIST_FLAGS KANI_JOBS KANI_FORMAT KANI_CBMC_AR
 # The verus checks of a mutant take VERUS_CARGO_FLAGS, VERUS_FLAGS and
 # VERUS_THREADS as `make verus` does, and name only VERUS_CRATES when it
 # is set; its kani checks take the KANI_ settings and KANI_ARGS above.
+# A check answers for the crate it names, in its own copy: mutants.sh
+# stops, before any check, on a package selection, a --target-dir or a
+# --manifest-path outside the copy in the cargo flags the check takes
+# (MUTANTS_CARGO_FLAGS, VERUS_CARGO_FLAGS, KANI_FLAGS, KANI_ARGS), and
+# on package, target-dir or manifest-path in the kani flags of the
+# manifest Kani reads (its header lists them all), so a port whose
+# `make verus` takes --workspace runs the mutants with VERUS_CARGO_FLAGS
+# given without it.
 MUTANTS_DIR ?= verus/mutants
 MUTANTS_THEOREMS ?= verus/theorems
 MUTANTS_JOBS ?=

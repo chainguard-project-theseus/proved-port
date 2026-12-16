@@ -166,8 +166,8 @@
 #
 # Exit 0 only when every mutant is KILLED by its KILL or is EQUIVALENT;
 # 1 on any other outcome; 2 on usage, a list or REV that cannot be read,
-# a check that fails on the unmutated copy, or a copy or restore that
-# fails.
+# a setting a check cannot take (below), a check that fails on the
+# unmutated copy, or a copy or restore that fails.
 #
 # --check applies no mutant to the port: it checks every line's form, its
 # checks' form, that each FILE is a tracked file and no link, that each
@@ -206,6 +206,21 @@
 #                      KANI_ONLY, KANI_EXCLUDE, KANI_SHARD, KANI_SHARDS,
 #                      KANI_NONE and KANI_JOBS
 #   KANI_ARGS          kani.sh's arguments, as `make kani` passes them
+#
+# A check answers for the crate it names, in its own copy, built in that
+# copy's target directory. The cargo flags a check takes
+# (MUTANTS_CARGO_FLAGS for test and build checks, VERUS_CARGO_FLAGS for
+# verus checks, KANI_FLAGS and KANI_ARGS for kani checks) select no
+# package (-p, also in a cluster such as -vp, --package, --workspace,
+# --all, --exclude), give no --target-dir and no --manifest-path outside
+# the copy (absolute, or with a `..` part); a kani check takes no
+# --harness and no --manifest-path in its flags (KANI_MANIFEST names the
+# manifest), no KANI_MANIFEST outside the copy, and none of the keys
+# package, target-dir and manifest-path in the kani flags of the
+# manifest Kani reads (KANI_MANIFEST, else Cargo.toml). Each is a setting
+# a check cannot take: the run stops before any check, with exit 2,
+# when the kind of check that takes it runs (`--- what the checks take
+# ---` below says why).
 set -u
 
 usage() {
@@ -780,8 +795,10 @@ run() {
 	# kani flags (`harness = "..."`), which Kani puts before the command
 	# line's, adds another harness that kani.sh cannot see, and its
 	# failure would read as a kill; so does a package selection there
-	# (kani.sh refuses one in KANI_ARGS), which checks the harness of that
-	# name in another crate too, under the same line; --quiet or
+	# (the run stops before any check on one in KANI_FLAGS, KANI_ARGS or
+	# the manifest Kani reads, so this count is a second guard), which
+	# checks the harness of that name in another crate too, under the
+	# same line; --quiet or
 	# --log-file in KANI_ARGS print no such line, and a pass would then
 	# say nothing of the harness.
 	if [ "$_kind" = kani ] && [ "$_rc" -le 128 ]; then
@@ -1005,6 +1022,353 @@ tree=$(git rev-parse "$commit^{tree}")
 [ -z "$snap" ] || [ "$snap" = HEAD ] || tree=$(git rev-parse "$snap^{tree}")
 head="$commit (tree $tree)"
 [ -z "$snap" ] || [ "$snap" = HEAD ] || head="$commit with changes not committed (tree $tree)"
+
+# --- what the checks take ---------------------------------------------------
+# A check answers for the crate it names, in its own copy, built in that
+# copy's target directory (CARGO_TARGET_DIR, which each copy sets). A
+# setting that would have it answer for another crate too, read a tree
+# outside its copy or build where the copies meet stops the run here,
+# before any check, with exit 2; only the settings of the kinds of check
+# that run count. In the cargo flags a check takes (MUTANTS_CARGO_FLAGS
+# for test and build checks, VERUS_CARGO_FLAGS for verus checks,
+# KANI_FLAGS and KANI_ARGS for kani checks): a package selection, which
+# cargo adds to the -p of the named crate, so that a test of the same
+# name in another crate, or its proof, would refuse the mutant in its
+# place (clap reads short flags in a cluster, so also a p in a word such
+# as -vp, before the first j, Z or F, after which the rest of the word is
+# that flag's value); --target-dir,
+# which beats CARGO_TARGET_DIR, so that copies would build in one
+# directory; a --manifest-path that is absolute or has a `..` part, which
+# names a manifest outside the copy, so that the check would read the
+# port's tree and not the mutant. A kani check also takes no --harness
+# there (it runs the harness it names alone), no --manifest-path at all
+# (KANI_MANIFEST names the manifest, and kani.sh passes it), no
+# KANI_MANIFEST outside the copy, and none of the keys package,
+# target-dir and manifest-path in the kani flags of the manifest Kani
+# reads: KANI_MANIFEST, else the Cargo.toml where the check runs. Kani
+# 0.68.0 reads the tables workspace.metadata.kani.flags,
+# package.metadata.kani.flags and kani.flags of that manifest alone
+# (args_toml.rs), and puts them before the command line's: a package
+# there adds a crate to kani.sh's -p, as a target-dir and a
+# manifest-path there beat the copy's. A manifest that cannot be read as
+# TOML stops the run too, since nothing then says what its kani flags
+# hold.
+
+# outside PATH: PATH is absolute or has a `..` part, so it may name a
+# file outside the copy.
+outside() {
+	case $1 in /*) return 0 ;; esac
+	case /$1/ in */../*) return 0 ;; esac
+	return 1
+}
+
+# flagwhy NAME WORDS [kani]: why the cargo flags WORDS, NAME's value,
+# cannot go to a check, empty when they can; with kani, those of a kani
+# check. The words as run splits them.
+flagwhy() {
+	_n=$1 _k=${3:-} _mp=
+	set -f
+	# shellcheck disable=SC2086
+	set -- $2
+	set +f
+	for _w in "$@"; do
+		if [ -n "$_mp" ]; then
+			_mp=
+			outside "$_w" || continue
+			echo "$_n gives --manifest-path $_w, a manifest outside the copy: the check would read the port's tree, not the mutant"
+			return
+		fi
+		case $_w in
+		--package | --package=* | --workspace | --all | --exclude | --exclude=*)
+			echo "$_n selects packages ($_w): a check runs the crate it names alone, and another crate's refusal would read as the mutant's"
+			return
+			;;
+		--target-dir | --target-dir=*)
+			echo "$_n sets the target directory ($_w): each copy builds in its own, and copies that share one read each other's builds"
+			return
+			;;
+		--harness | --harness=*)
+			[ -n "$_k" ] || continue
+			echo "$_n names a harness ($_w): a kani check runs the harness it names alone"
+			return
+			;;
+		--manifest-path | --manifest-path=*)
+			if [ -n "$_k" ]; then
+				echo "$_n gives a manifest ($_w): KANI_MANIFEST names the manifest of a kani check"
+				return
+			fi
+			case $_w in
+			*=*)
+				outside "${_w#*=}" || continue
+				echo "$_n gives $_w, a manifest outside the copy: the check would read the port's tree, not the mutant"
+				return
+				;;
+			*) _mp=1 ;;
+			esac
+			;;
+		--*) ;;
+		-?*)
+			# The short flags up to the first one that takes a value.
+			_c=${_w#-}
+			_c=${_c#"${_c%%[jZFp]*}"}
+			case $_c in
+			p*)
+				echo "$_n selects packages ($_w): a check runs the crate it names alone, and another crate's refusal would read as the mutant's"
+				return
+				;;
+			esac
+			;;
+		esac
+	done
+}
+
+# kaniflags MANIFEST: exit 1, printing `line N sets KEY`, when MANIFEST
+# sets package, target-dir or manifest-path in a table of kani flags
+# Kani reads, in any form TOML has (a table header, dotted or quoted
+# keys, an inline table); exit 2, printing `line N: WHAT`, when it cannot
+# be read as TOML; 0 otherwise. A reader of TOML's syntax and no more:
+# headers, keys, strings of each kind (a key's escapes decoded),
+# arrays, inline tables, comments, other values up to their end. A quoted
+# key's dot is no separator, so it stands as \001 in the paths.
+kaniflags() {
+	LC_ALL=C awk -v q="'" -v bq='`' '
+	function fail(m) { printf "line %d: %s\n", ln, m; exit 2 }
+	function chk(k) {
+		if (k ~ /^(workspace\.metadata\.kani|package\.metadata\.kani|kani)\.flags\.(package|target-dir|manifest-path)(\.|\[|$)/) {
+			printf "line %d sets %s\n", ln, k
+			exit 1
+		}
+	}
+	function sp(   c) {
+		for (;;) { c = substr(S, P, 1); if (c != " " && c != "\t") return; P++ }
+	}
+	function comment() { while (P <= N && substr(S, P, 1) != "\n") P++ }
+	function blank(   c) {
+		for (;;) {
+			c = substr(S, P, 1)
+			if (c == " " || c == "\t" || c == "\r") P++
+			else if (c == "\n") { P++; ln++ }
+			else if (c == "#") comment()
+			else return
+		}
+	}
+	function eol(   c) {
+		sp()
+		if (substr(S, P, 1) == "#") comment()
+		c = substr(S, P, 1)
+		if (c == "\r" && substr(S, P + 1, 1) == "\n") { P++; c = "\n" }
+		if (c == "\n") { P++; ln++; return }
+		if (P <= N) fail("more on the line after a value or a table header")
+	}
+	function hex(s,   i, d, v) {
+		v = 0
+		for (i = 1; i <= length(s); i++) {
+			d = index("0123456789abcdef", tolower(substr(s, i, 1)))
+			if (d == 0) fail("an escape that is not hex")
+			v = v * 16 + d - 1
+		}
+		return v
+	}
+	function bstr(   s, c, e, n, v) {
+		P++
+		s = ""
+		for (;;) {
+			if (P > N) fail("a string with no end")
+			c = substr(S, P, 1)
+			if (c == "\n") fail("a line break in a one-line string")
+			if (c == "\"") { P++; return s }
+			if (c != "\\") { s = s c; P++; continue }
+			e = substr(S, P + 1, 1)
+			n = 0
+			if (e == "x") n = 2
+			else if (e == "u") n = 4
+			else if (e == "U") n = 8
+			if (n) {
+				if (length(substr(S, P + 2, n)) != n) fail("a string with no end")
+				v = hex(substr(S, P + 2, n))
+				if (v >= 32 && v < 127) s = s substr(ASC, v - 31, 1)
+				else s = s "\002"
+				P += 2 + n
+			} else {
+				if (e == "\"" || e == "\\") s = s e
+				else s = s "\002"
+				P += 2
+			}
+		}
+	}
+	function lstr(   j, s) {
+		P++
+		j = index(substr(S, P), q)
+		if (j == 0) fail("a string with no end")
+		s = substr(S, P, j - 1)
+		if (index(s, "\n")) fail("a line break in a one-line string")
+		P += j
+		return s
+	}
+	function mlb(   c) {
+		P += 3
+		for (;;) {
+			if (P > N) fail("a string with no end")
+			if (substr(S, P, 3) == "\"\"\"") {
+				P += 3
+				if (substr(S, P, 1) == "\"") P++
+				if (substr(S, P, 1) == "\"") P++
+				return
+			}
+			c = substr(S, P, 1)
+			if (c == "\\") { P++; c = substr(S, P, 1) }
+			if (c == "\n") ln++
+			P++
+		}
+	}
+	function mll(   j, s) {
+		P += 3
+		j = index(substr(S, P), q q q)
+		if (j == 0) fail("a string with no end")
+		s = substr(S, P, j - 1)
+		ln += gsub(/\n/, "", s)
+		P += j + 2
+		if (substr(S, P, 1) == q) P++
+		if (substr(S, P, 1) == q) P++
+	}
+	function key(   s, g, c, n) {
+		s = ""
+		n = 0
+		for (;;) {
+			sp()
+			c = substr(S, P, 1)
+			if (c == "\"") g = bstr()
+			else if (c == q) g = lstr()
+			else {
+				g = ""
+				while (substr(S, P, 1) ~ /^[A-Za-z0-9_-]$/) { g = g substr(S, P, 1); P++ }
+				if (g == "") fail("no key where one belongs")
+			}
+			gsub(/\./, "\001", g)
+			if (n++) s = s "." g
+			else s = g
+			sp()
+			if (substr(S, P, 1) != ".") return s
+			P++
+		}
+	}
+	function val(k,   c, j, t) {
+		chk(k)
+		sp()
+		c = substr(S, P, 1)
+		if (substr(S, P, 3) == "\"\"\"") { mlb(); return }
+		if (substr(S, P, 3) == q q q) { mll(); return }
+		if (c == "\"") { bstr(); return }
+		if (c == q) { lstr(); return }
+		if (c == "{") {
+			P++
+			for (;;) {
+				blank()
+				if (substr(S, P, 1) == "}") { P++; return }
+				j = key()
+				sp()
+				if (substr(S, P, 1) != "=") fail("no = after the key " j)
+				P++
+				val(k "." j)
+				blank()
+				c = substr(S, P, 1)
+				P++
+				if (c == "}") return
+				if (c != ",") fail("no , or } after a value in an inline table")
+			}
+		}
+		if (c == "[") {
+			P++
+			for (;;) {
+				blank()
+				if (substr(S, P, 1) == "]") { P++; return }
+				val(k "[]")
+				blank()
+				c = substr(S, P, 1)
+				P++
+				if (c == "]") return
+				if (c != ",") fail("no , or ] after a value in an array")
+			}
+		}
+		t = P
+		while (P <= N && index(" \t\r\n,]}#", substr(S, P, 1)) == 0) P++
+		if (P == t) fail("no value after =")
+		# A date, then its time after one space.
+		if (substr(S, t, P - t) ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && substr(S, P, 1) == " " && substr(S, P + 1, 1) ~ /^[0-9]$/) {
+			P++
+			while (P <= N && index(" \t\r\n,]}#", substr(S, P, 1)) == 0) P++
+		}
+	}
+	BEGIN { ASC = " !\"#$%&" q "()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_" bq "abcdefghijklmnopqrstuvwxyz{|}~" }
+	{ S = S $0 "\n" }
+	END {
+		N = length(S)
+		P = 1
+		ln = 1
+		h = ""
+		for (;;) {
+			blank()
+			if (P > N) exit 0
+			if (substr(S, P, 1) == "[") {
+				a = (substr(S, P + 1, 1) == "[") ? 1 : 0
+				P += 1 + a
+				h = key()
+				sp()
+				if (substr(S, P, 1 + a) != (a ? "]]" : "]")) fail("a table header with no ]")
+				P += 1 + a
+				chk(h)
+				if (a) h = h "[]"
+				eol()
+				continue
+			}
+			k = key()
+			sp()
+			if (substr(S, P, 1) != "=") fail("no = after the key " k)
+			P++
+			if (h == "") val(k)
+			else val(h "." k)
+			eol()
+		}
+	}' "$1"
+}
+
+# takes KIND: a check of KIND runs.
+takes() {
+	case " $kinds " in *" $1 "*) return 0 ;; esac
+	return 1
+}
+
+kinds=
+if [ "$nidx" -gt 0 ]; then
+	kinds=$(while IFS="$us" read -r _ _ _ _ ckill cpass _; do
+		case $ckill in equivalent:*) ;; *) printf '%s\n' "$ckill" ;; esac
+		[ -z "$cpass" ] || passes "$cpass"
+	done < "$tmp/index" | awk '{ print $1 }' | sort -u | tr '\n' ' ')
+	w=
+	if takes test || takes build; then
+		w=$(flagwhy MUTANTS_CARGO_FLAGS "${MUTANTS_CARGO_FLAGS:-}")
+	fi
+	if [ -z "$w" ] && takes verus; then
+		w=$(flagwhy VERUS_CARGO_FLAGS "${VERUS_CARGO_FLAGS:-}")
+	fi
+	if [ -z "$w" ] && takes kani; then
+		w=$(flagwhy KANI_FLAGS "${KANI_FLAGS:-}" kani)
+		[ -n "$w" ] || w=$(flagwhy KANI_ARGS "${KANI_ARGS:-}" kani)
+		if [ -z "$w" ] && outside "${KANI_MANIFEST:-}"; then
+			w="KANI_MANIFEST names a manifest outside the copy ($KANI_MANIFEST): a kani check would read the port's tree, not the mutant"
+		fi
+		km=${KANI_MANIFEST:-Cargo.toml}
+		if [ -z "$w" ] && [ -f "$tmp/pristine/$km" ]; then
+			hit=$(kaniflags "$tmp/pristine/$km")
+			case $? in
+			0) ;;
+			1) w="$km, $hit, among the kani flags Kani puts before kani.sh's: a kani check takes no package (it runs the harness of the crate it names alone), target-dir or manifest-path (it runs in its copy, built in that copy's directory) from them" ;;
+			*) w="cannot read $km as TOML, so what its kani flags select is not known: $hit" ;;
+			esac
+		fi
+	fi
+	[ -z "$w" ] || { echo "mutants: $w" >&2; exit 2; }
+fi
 
 # copy J: the Jth copy's directory, made on first use.
 copy() {
