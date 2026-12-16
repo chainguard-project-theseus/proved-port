@@ -17,6 +17,29 @@ where it reports drift.
 
 ### Changes
 
+- The counter's `--summary` (#287) ends its output with the figures a
+  proof pull request quotes, as Markdown between a `::sandbox-summary::`
+  line and an `::end-sandbox-summary::` line, which Chainguard Checks
+  shows as the check's summary on the pull request. Under a heading
+  that names the machine's architecture it holds the header row and the
+  `shipped` row of each table the run printed (with `[ledger]`, each
+  table under its own header; one crate's row where a `[ledger]` table
+  has no `shipped` row), each coverage floor line, and the rlimit
+  headroom line with `max-share` and the three largest shares. A part
+  the run did not check, or a table with no row, is named, and the last
+  line gives the counter's exit status. What it quotes stays on its line
+  and in its cell: a control character (a tab, a line break, in a
+  crate's name or in `[floor] path`) is written as its escape (`\t`,
+  `\n`), and in a table a `\` or `|` is escaped too. It comes on every
+  run that reaches its end, passed or failed, and changes no exit
+  status; a run that stops earlier prints none. `make verus` and `make
+  verus-count` pass it while `VERUS_SUMMARY` is non-empty, its default.
+- The counter's lockfile (`kit/count/Cargo.lock`) moves its crates to
+  their latest compatible releases: hashbrown 0.17.1 to 0.17.2, itoa
+  1.0.18 to 1.0.19, memchr 2.8.3 to 2.8.4, serde, serde_core and
+  serde_derive 1.0.229 to 1.0.230, serde_json 1.0.154 to 1.0.157, syn
+  3.0.9 to 3.0.10, toml 1.2.1 to 1.2.3 and toml_parser 1.1.5 to 1.1.7.
+  What the counter reports is unchanged.
 - `make noalias` finds the library's LLVM IR with cargo 1.100 (Wolfi's
   rust-1.100) and later. That cargo's build directory layout writes
   each unit's outputs to `release/build/PACKAGE/HASH/out` (or
@@ -42,7 +65,16 @@ where it reports drift.
 
 ### Porting notes
 
-1. A port on rust-1.99 or older changes nothing for these two targets.
+1. Nothing to change. The verus checks show the summary once the pin
+   moves; the proofs step of `verus.yaml` and its header stay as they
+   are. A port that wants no summary sets `VERUS_SUMMARY =` in its
+   Makefile.
+2. Optional: a port whose verus check prints such a summary with a
+   script of its own can drop that script and run `make verus` as the
+   template's proofs step does.
+3. Nothing to change for the counter's lockfile moves.
+4. A port on rust-1.99 or older changes nothing for `make noalias` and
+   `make lint-unsafe`.
    A port moving to rust-1.100 or later moves its pin to 0.4.14 first,
    or in the same change as its rust stream, as 0.3.1's note 1 lists
    (`PROVED_PORT_VERSION` and every `theseus-proved-port~` pin), once

@@ -44,7 +44,9 @@
 #                     coverage floor (VERUS_FLOOR), with the rlimit
 #                     headroom (verus/RLIMIT) from VERUS_STATS, and the
 #                     comparison with VERUS_BASE, which verus and
-#                     verus-count require (VERUS_BASE=none for none).
+#                     verus-count require (VERUS_BASE=none for none);
+#                     with VERUS_SUMMARY, its figures last, as the
+#                     check's summary on the pull request.
 #   verus-count-test  passes: the package's own tests cover the counter,
 #                     and nothing is built here. It stays a target for
 #                     the ports' Makefiles and checks that name it.
@@ -217,6 +219,13 @@ VERUS_RLIMIT ?= yes
 # (`make verus VERUS_BASE=none`) and the proof PR that adds the first
 # FLOOR, never for a check once FLOOR is on the base.
 VERUS_BASE ?=
+# VERUS_SUMMARY: non-empty passes --summary, which ends the counter's
+# output with the figures a proof pull request quotes (the tables'
+# `shipped` rows, the coverage floor lines, the rlimit headroom line and
+# the three largest shares) between Chainguard Checks' summary markers,
+# so the verus checks show them on the pull request; empty leaves them
+# out. It changes no result.
+VERUS_SUMMARY ?= yes
 # VERUS_COUNT_FLAGS: further counter flags (--list, --config FILE).
 VERUS_COUNT_FLAGS ?=
 # VERUS_COUNT: the counter to run, with no build step: the package's
@@ -271,7 +280,7 @@ verus_proofs_cmd = cargo verus $(VERUS_MODE) --locked \
   $(if $(VERUS_THREADS),--num-threads $(VERUS_THREADS)) $(VERUS_FLAGS) \
   > $(VERUS_STATS)
 verus_count_cmd = $(VERUS_COUNT) --floor $(VERUS_FLOOR) \
-  $(if $(VERUS_RLIMIT),--rlimit $(VERUS_STATS)) \
+  $(if $(VERUS_RLIMIT),--rlimit $(VERUS_STATS)) $(if $(VERUS_SUMMARY),--summary) \
   $(if $(filter none,$(VERUS_BASE)),--no-base,--base-rev $(VERUS_BASE)) $(VERUS_COUNT_FLAGS) .
 # Expanded with the recipe, so it fails `make verus` (and `make -n
 # verus`) before the proofs run, and leaves other targets alone.
