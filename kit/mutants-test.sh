@@ -194,6 +194,9 @@ relink:
 	ln -sfn ../Makefile data/lnk
 selfkill:
 	! grep -q SELFKILL src/a.rs || kill -KILL $$PPID
+swapdir:
+	test -f fixtures/input.txt
+	mv fixtures fixtures.gone && ln -s "$$SWAP_TO" fixtures
 EOF
 theorem() { # ID MUTANT...: a theorem file whose Mutants section names them
 	f=verus/theorems/$1.md
@@ -421,6 +424,11 @@ theorem STUBBORN sb1
 row STUBBORN sb1 src/a.rs '    1' '    1 // STUBBORN' 'test core'
 theorem SIGNAL sg1
 row SIGNAL sg1 src/a.rs 'fn one' 'fn one /* SELFKILL */' 'make selfkill'
+mkdir fixtures
+printf 'input\n' > fixtures/input.txt
+theorem SWAP sw1 sw2
+row SWAP sw1 src/a.rs 'fn one' 'fn one /* harmless */' 'make swapdir'
+row SWAP sw2 src/a.rs 'fn two' 'fn two /* harmless */' 'make swapdir'
 commit two
 head=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
@@ -463,6 +471,17 @@ unset MUTANTS_TIMEOUT
 # A make check that a signal ends (KILL, here sent to make by its
 # recipe) is no kill: make refuses in its kind's way by any other status.
 one SIGNAL 1 'BAD verus/mutants/SIGNAL.tsv:1 SIGNAL/sg1: make selfkill fails before it checks anything (the mutant does not build? the kind build counts that): error: mutants: a signal ended the check (status 137), not its limit'
+# A check that replaces a tracked directory with a link out of the copy
+# (the control run's too): the link goes before anything is restored,
+# so nothing is written through it, and the next check sees the
+# directory again.
+mkdir "$tmp/swapto"
+chmod 700 "$tmp/swapto"
+export SWAP_TO="$tmp/swapto"
+one SWAP 1 'SURVIVED SWAP/sw1 by make swapdir: it passed' 'SURVIVED SWAP/sw2 by make swapdir: it passed'
+unset SWAP_TO
+[ -z "$(ls -A "$tmp/swapto")" ] || fail "SWAP: the runner wrote through the link: $(ls -A "$tmp/swapto")"
+[ "$(stat -c %a "$tmp/swapto")" = 700 ] || fail "SWAP: the runner changed the mode of the link's target: $(stat -c %a "$tmp/swapto")"
 one STALE 1 'BAD verus/mutants/STALE.tsv:1 STALE/st1: (verus/mutants/STALE.tsv:1) FROM occurs 0 times in src/a.rs, want once: not there' \
 	'BAD verus/mutants/STALE.tsv:2 STALE/st2: (verus/mutants/STALE.tsv:2) FROM occurs 2 times in src/a.rs, want once: 2;' \
 	'BAD verus/mutants/STALE.tsv:3 STALE/st3: (verus/mutants/STALE.tsv:3) FROM occurs 2 times in src/a.rs, want 3: 2;' \

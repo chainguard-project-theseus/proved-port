@@ -104,11 +104,14 @@
 # would give anyway, from state it keeps outside the copy (in
 # CARGO_TARGET_DIR or elsewhere), is no kill. So a KILLED mutant costs
 # two runs of its check. After each run the copy is put back as it was:
-# a file the mutant or a check changed or deleted is restored, one a
-# check created is deleted, a link points where it did, each file and
-# directory has its mode back, and the copy is then checked against the
-# unmutated tree (after each control run too). That reads the whole
-# copy once for each check.
+# first each link the unmutated tree lacks, or that points elsewhere,
+# goes, and what the tree has at its path comes back, so that nothing is
+# written through a link out of the copy (a directory a check replaced
+# with one); then a file the mutant or a check changed or deleted is
+# restored, one a check created is deleted, each file and directory has
+# its mode back, and the copy is then checked against the unmutated
+# tree (after each control run too). That reads the whole copy once for
+# each check.
 # Each copy has its own CARGO_TARGET_DIR, outside its tree. Every check
 # reads its stdin from /dev/null and runs in a session of its own
 # (setsid): at its limit, which a watcher's sleep measures, it gets TERM,
@@ -789,13 +792,33 @@ others() {
 }
 
 # clean TREE STATE: puts TREE back as the unmutated tree has it, after a
-# mutant and its checks: a path a check created goes, a file the mutant
-# or a check changed or deleted comes back from the pristine copy (with
-# cat, so its time is new and cargo builds it again), and TREE is then
-# checked against that copy.
+# mutant and its checks: a link that tree lacks or that points elsewhere
+# goes first, a path a check created goes, a file the mutant or a check
+# changed or deleted comes back from the pristine copy (with cat, so its
+# time is new and cargo builds it again), and TREE is then checked
+# against that copy.
 clean() {
 	_t=$1 _st=$2
 	others "$_t" > "$_st/others" || return 1
+	# The links first, before anything is written: a link the unmutated
+	# tree lacks, or one that points elsewhere, goes, and what that tree
+	# has at its path comes back from the pristine copy (a directory with
+	# its files), so that no write below goes through a link out of
+	# TREE. Parents sort before their paths (US sorts before /), so a
+	# directory comes back before a link in it; one whose parent is gone
+	# comes back with it, below.
+	grep '^l ' "$_st/others" > "$_st/links"
+	LC_ALL=C comm -3 "$tmp/pristine.links" "$_st/links" | sed "s/^$tab//" | cut -c 3- | cut -d "$us" -f 1 | awk '!seen[$0]++' > "$_st/relink"
+	if [ -s "$_st/relink" ]; then
+		while IFS= read -r _p; do
+			rm -rf "${_t:?}/$_p" || return 1
+			[ -d "$_t/$(dirname "$_p")" ] || continue
+			if [ -e "$tmp/pristine/$_p" ] || [ -L "$tmp/pristine/$_p" ]; then
+				(cd "$tmp/pristine" && cp -RP "$_p" "$_t/$_p") || return 1
+			fi
+		done < "$_st/relink"
+		others "$_t" > "$_st/others" || return 1
+	fi
 	LC_ALL=C comm -13 "$tmp/pristine.others" "$_st/others" | grep -v '^[lm] ' > "$_st/extra"
 	sums "$_t" > "$_st/sums" || return 1
 	LC_ALL=C comm -13 "$tmp/pristine.sums" "$_st/sums" | cut -d ' ' -f 3- > "$_st/changed"
@@ -812,11 +835,6 @@ clean() {
 	done) || return 1
 	LC_ALL=C comm -23 "$tmp/pristine.sums" "$_st/sums" | cut -d ' ' -f 3- | while IFS= read -r _p; do
 		mkdir -p "$(dirname "$_t/$_p")" && cat "$tmp/pristine/$_p" > "$_t/$_p" || exit 1
-	done || return 1
-	# A link that points elsewhere comes back from the pristine copy.
-	others "$_t" > "$_st/others" || return 1
-	LC_ALL=C comm -23 "$tmp/pristine.others" "$_st/others" | grep '^l ' | cut -c 3- | cut -d "$us" -f 1 | while IFS= read -r _p; do
-		rm -rf "${_t:?}/$_p" && (cd "$tmp/pristine" && cp -RP "$_p" "$_t/$_p") || exit 1
 	done || return 1
 	# Each path's mode, as the unmutated tree has it.
 	others "$_t" > "$_st/others" || return 1
@@ -846,7 +864,8 @@ if [ "$nidx" -gt 0 ]; then
 		echo "mutants: cannot copy the tree of $snap: $(head -n 1 "$tmp/copy.err")" >&2
 		exit 2
 	fi
-	if ! { sums "$tmp/pristine" > "$tmp/pristine.sums" && others "$tmp/pristine" > "$tmp/pristine.others"; }; then
+	if ! { sums "$tmp/pristine" > "$tmp/pristine.sums" && others "$tmp/pristine" > "$tmp/pristine.others"; } ||
+		! { grep '^l ' "$tmp/pristine.others" > "$tmp/pristine.links" || [ $? -eq 1 ]; }; then
 		echo "mutants: cannot read the copy of the tree" >&2
 		exit 2
 	fi
