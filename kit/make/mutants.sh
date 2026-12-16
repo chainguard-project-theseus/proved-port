@@ -30,21 +30,30 @@
 #   KILL    what must refuse the mutant, one of:
 #             verus CRATE [MODULE] `cargo verus focus -p CRATE`, with
 #                                  `--verify-only-module MODULE` when
-#                                  given, prints a `verification
-#                                  results:: ... N errors` line with N > 0
+#                                  given, prints a line that begins
+#                                  `verification results:: ... N errors`
+#                                  with N > 0; with VERUS_CRATES set,
+#                                  CRATE is one of them
 #             kani CRATE HARNESS   kani.sh with KANI_CRATES=CRATE and
-#                                  KANI_HARNESS=HARNESS prints
-#                                  `VERIFICATION:- FAILED`
+#                                  KANI_HARNESS=HARNESS prints a line
+#                                  that begins `VERIFICATION:- FAILED`
 #             test CRATE [FILTER]  `cargo test -p CRATE -- FILTER` prints
-#                                  `test result: FAILED`
+#                                  a line that begins `test result:
+#                                  FAILED`, and no `error: could not
+#                                  compile` line (no test ran then)
 #             build CRATE          `cargo check -p CRATE --all-targets`
-#                                  fails: the compiler refuses it
+#                                  fails with cargo's `error: could not
+#                                  compile` line: the compiler refuses it
+#                                  (a manifest or lock file cargo cannot
+#                                  resolve is no kill)
 #             make TARGET          `make TARGET` fails (the port's own
 #                                  test script)
-#             equivalent: REASON   nothing has to refuse it, and nothing
-#                                  runs it but its PASS checks, if any:
-#                                  the run fails if one of them
-#                                  refuses it
+#             equivalent: REASON   nothing has to refuse it: it must pass
+#                                  its PASS checks, and with no PASS the
+#                                  distinct KILL checks of its list's
+#                                  other mutants; the run fails if one
+#                                  of them refuses it (a list with no
+#                                  such check runs nothing for it)
 #   PASS    checks of the KILL forms above, separated by `;`, that the
 #           mutant must pass before KILL runs: "Verus takes it, test X
 #           refuses it" is checked as the theorem states it, not only
@@ -57,17 +66,24 @@
 # MUTANTS_DIR that changed since REV, whose theorem file changed, or one
 # of whose FILEs changed (git diff REV...HEAD, so a base that moved on
 # adds nothing); else every list of MUTANTS_DIR. No list to run passes,
-# saying so.
+# saying so. A change to anything else a mutant's checks read (a spec in
+# another file, a test a KILL runs, the Makefile) selects no list: such
+# a change runs every list, with no --changed.
 #
 # A run copies the tracked tree (the working tree's tracked files, as
-# `git stash create` records them, or HEAD when nothing changed) to a
-# directory under MUTANTS_WORK (default mktemp's, TMPDIR or /tmp), runs
-# each distinct check of the selected mutants once on the unmutated copy
-# (each must pass, else exit 2), then for each mutant: applies its
-# edits, fails it when a FROM does not occur as stated or an edit
-# changes nothing, runs PASS and then KILL, each under MUTANTS_TIMEOUT
-# seconds (default 1800; 0 for no limit), restores the files and
-# checks the restore with cmp. Each copy has its own CARGO_TARGET_DIR.
+# `git stash create` records them, or HEAD when nothing changed; a stash
+# that fails exits 2) to a directory under MUTANTS_WORK (default
+# mktemp's, TMPDIR or /tmp), runs each distinct check of the selected
+# mutants once on the unmutated copy (each must pass, else exit 2), then
+# for each mutant: applies its edits, fails it when a FROM does not
+# occur as stated, an edit changes nothing or its edits together leave
+# every file as it was, runs PASS and then KILL, each check under its
+# own MUTANTS_TIMEOUT seconds (default 1800; 0 for no limit), and puts
+# the copy back as it was: a file the mutant or a check changed or
+# deleted is restored, one a check created is deleted, and the copy is
+# then checked against the unmutated tree (after the control runs too).
+# Each copy has its own CARGO_TARGET_DIR, outside its tree. Every check
+# reads its stdin from /dev/null.
 #
 # Each mutant prints one line:
 #
@@ -81,7 +97,8 @@
 # changes nothing, an unknown check, a check that fails in a way its kind
 # does not count (a verus, kani or test check that does not reach the
 # prover or the tests: the mutant does not build), a PASS check that
-# refuses it, or a MUTANT its theorem's "Mutants" section lacks. Then a
+# refuses it (for an equivalent mutant with no PASS, a KILL check of its
+# list), or a MUTANT its theorem's "Mutants" section lacks. Then a
 # table, one `<ID> <MUTANT> <OUTCOME>` line each, and a summary line that
 # names the commit and the tree the run read:
 #
@@ -112,7 +129,8 @@
 #   MUTANTS_SHARD      in order, the kth to shard ((k-1) mod SHARDS)+1,
 #                      and run shard MUTANTS_SHARD (1 to SHARDS); shard
 #                      0 prints the split and runs nothing
-#   MUTANTS_TIMEOUT    seconds each check of a mutant may take (1800)
+#   MUTANTS_TIMEOUT    seconds each check of a mutant may take (1800);
+#                      a mutant with PASS checks runs several
 #   MUTANTS_WORK       where the copies go (mktemp's default: TMPDIR,
 #                      else /tmp)
 #   MUTANTS_KEEP       non-empty keeps the copies, and says where
@@ -120,10 +138,13 @@
 #   VERUS_CARGO_FLAGS, VERUS_FLAGS, VERUS_THREADS
 #                      as `make verus` passes them: cargo flags, Verus
 #                      flags and --num-threads for verus checks
+#   VERUS_CRATES       the crates `make verus` checks: a verus check of
+#                      another crate is BAD (empty: any crate)
 #   KANI_*             as `make kani` passes them to kani.sh; a kani
 #                      check sets KANI_CRATES and KANI_HARNESS and clears
 #                      KANI_ONLY, KANI_EXCLUDE, KANI_SHARD, KANI_SHARDS,
 #                      KANI_NONE and KANI_JOBS
+#   KANI_ARGS          kani.sh's arguments, as `make kani` passes them
 set -u
 
 usage() {
@@ -148,9 +169,12 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$base" ] || [ $# -eq 0 ] || usage
 
-dir=${MUTANTS_DIR-verus/mutants}
+# norm: paths as git prints them, with no leading ./, no // and no
+# trailing /.
+norm() { sed 's|//*|/|g; s|^\(\./\)*||; s|/\./|/|g; s|/$||'; }
+dir=$(printf '%s\n' "${MUTANTS_DIR-verus/mutants}" | norm)
 [ -n "$dir" ] || { echo "mutants: MUTANTS_DIR is empty" >&2; exit 2; }
-thm=${MUTANTS_THEOREMS-verus/theorems}
+thm=$(printf '%s\n' "${MUTANTS_THEOREMS-verus/theorems}" | norm)
 jobs=${MUTANTS_JOBS:-1}
 tmo=${MUTANTS_TIMEOUT:-1800}
 shard=${MUTANTS_SHARD:-}
@@ -181,6 +205,7 @@ if [ -n "${MUTANTS_WORK:-}" ]; then
 else
 	tmp=$(mktemp -d) || exit 2
 fi
+tmp=$(cd "$tmp" && pwd) || exit 2
 if [ -n "${MUTANTS_KEEP:-}" ]; then
 	trap 'echo "mutants: the copies are in $tmp" >&2' EXIT
 else
@@ -212,7 +237,7 @@ if [ -n "$base" ]; then
 			printf '%s\n' "$l"
 			[ -z "$thm" ] || printf '%s\n' "$thm/$id.md"
 			awk -F '\t' '!/^#/ && NF >= 2 { f = $2; sub(/#.*/, "", f); print f }' "$l"
-		} | sort -u > "$tmp/names"
+		} | norm | sort -u > "$tmp/names"
 		if [ -n "$(sort -u "$tmp/changed" | comm -12 - "$tmp/names")" ]; then
 			printf '%s\n' "$l" >> "$tmp/picked"
 		fi
@@ -238,7 +263,7 @@ fi
 parse() {
 	awk -F '\t' -v list="$1" -v us="$us" '
 	function flush(   i) {
-		if (cur == "") return
+		if (!started) return
 		if (curbad != "") printf "%s", curbad
 		else for (i = 1; i <= nbuf; i++) print buf[i]
 		cur = ""; curbad = ""; nbuf = 0
@@ -247,8 +272,9 @@ parse() {
 	/^#/ || /^[ \t]*$/ { next }
 	{
 		id = $1
-		if (id != cur) {
+		if (!started || id != cur) {
 			flush()
+			started = 1
 			cur = id
 			if (id in seen) bad("the lines of a mutant come together: " id " began before")
 			seen[id] = 1
@@ -286,10 +312,11 @@ parse() {
 	END { flush() }' "$1"
 }
 
-# words FILE: the words of FILE's "## Mutants" section, one a line.
+# words FILE: the words of FILE's "## Mutants" section, one a line, with
+# the dot that ends a sentence taken off (`M2.` is M2).
 words() {
 	awk '/^## / { on = ($0 ~ /^## Mutants[ \t]*$/); next }
-		on { n = split($0, w, /[^A-Za-z0-9_.-]+/); for (i = 1; i <= n; i++) if (w[i] != "") print w[i] }' "$1"
+		on { n = split($0, w, /[^A-Za-z0-9_.-]+/); for (i = 1; i <= n; i++) { print w[i]; sub(/\.+$/, "", w[i]); if (w[i] != "") print w[i] } }' "$1" | grep -v '^$'
 }
 
 # spec CHECK: CHECK is one of the KILL forms (not equivalent).
@@ -309,6 +336,23 @@ spec() {
 	esac
 }
 
+# why CHECK: why CHECK cannot run, empty when it can: not one of the
+# KILL forms, or a verus check of a crate VERUS_CRATES leaves out.
+why() {
+	spec "$1" || { echo unknown; return; }
+	case $1 in
+	verus\ *)
+		[ -n "${VERUS_CRATES:-}" ] || return 0
+		_crate=$(printf '%s\n' "$1" | awk '{ print $2 }')
+		_crates=$(printf '%s\n' "$VERUS_CRATES" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//')
+		case " $_crates " in
+		*" $_crate "*) ;;
+		*) echo "$_crate is not in VERUS_CRATES ($_crates), which make verus checks" ;;
+		esac
+		;;
+	esac
+}
+
 # passes PASS: PASS's checks, one a line, trimmed.
 passes() {
 	printf '%s\n' "$1" | tr ';' '\n' | sed 's/^[ 	]*//; s/[ 	]*$//' | grep -v '^$'
@@ -316,7 +360,9 @@ passes() {
 
 # Every list's records, then the mutants: plan holds the edits as
 # K WHERE FILE N M FROM TO, index the mutants as K ID MUTANT WHERE KILL
-# PASS, bad the BAD lines. K counts the mutants of all lists in order.
+# PASS FROM, bad the BAD lines. K counts the mutants of all lists in
+# order. FROM says where PASS came from: `line`, or `list` for an
+# equivalent mutant with no PASS, which takes its list's KILL checks.
 : > "$tmp/plan"
 : > "$tmp/index"
 : > "$tmp/bad"
@@ -334,6 +380,7 @@ while IFS= read -r l; do
 	fi
 	n=0
 	parse "$l" > "$tmp/recs"
+	: > "$tmp/lindex"
 	prev=
 	while IFS="$us" read -r what where mut path occ occs from to kill pass; do
 		if [ "$what" = BAD ]; then
@@ -350,19 +397,31 @@ while IFS= read -r l; do
 			fi
 			case $kill in
 			equivalent:*) ;;
-			*) spec "$kill" || why="unknown KILL: $kill" ;;
+			*)
+				w=$(why "$kill")
+				case $w in
+				'') ;;
+				unknown) why="unknown KILL: $kill" ;;
+				*) why="KILL $kill: $w" ;;
+				esac
+				;;
 			esac
 			if [ -n "$pass" ]; then
 				passes "$pass" > "$tmp/passes"
 				while IFS= read -r p; do
-					spec "$p" || why="unknown PASS check: $p"
+					w=$(why "$p")
+					case $w in
+					'') ;;
+					unknown) why="unknown PASS check: $p" ;;
+					*) why="PASS check $p: $w" ;;
+					esac
 				done < "$tmp/passes"
 			fi
 			if [ -n "$why" ]; then
 				echo "BAD $where $id/$mut: $why" >> "$tmp/bad"
 				printf '%s\n' "$k" >> "$tmp/dropped"
 			fi
-			printf '%s%s%s%s%s%s%s%s%s%s%s\n' "$k" "$us" "$id" "$us" "$mut" "$us" "$where" "$us" "$kill" "$us" "$pass" >> "$tmp/index"
+			printf '%s%s%s%s%s%s%s%s%s%s%s\n' "$k" "$us" "$id" "$us" "$mut" "$us" "$where" "$us" "$kill" "$us" "$pass" >> "$tmp/lindex"
 		fi
 		if [ ! -f "$path" ]; then
 			echo "BAD $where $id/$mut: no file $path" >> "$tmp/bad"
@@ -371,6 +430,15 @@ while IFS= read -r l; do
 		printf '%s%s%s%s%s%s%s%s%s%s%s%s%s\n' "$k" "$us" "$where" "$us" "$path" "$us" "$occ" "$us" "$occs" "$us" "$from" "$us" "$to" >> "$tmp/plan"
 	done < "$tmp/recs"
 	[ "$n" -gt 0 ] || grep -q "^BAD $l:" "$tmp/bad" || echo "BAD $l:1 $id: no mutant in the list" >> "$tmp/bad"
+	# The list's distinct KILL checks that can run, for its equivalent
+	# mutants with no PASS.
+	kills=$(cut -d "$us" -f 5 "$tmp/lindex" | awk '!/^equivalent:/ && !seen[$0]++' | while IFS= read -r c; do
+		[ -n "$(why "$c")" ] || printf '%s; ' "$c"
+	done)
+	kills=${kills%; }
+	awk -F "$us" -v OFS="$us" -v kills="$kills" '
+		$5 ~ /^equivalent:/ && $6 == "" { $6 = kills; print $0, (kills == "" ? "line" : "list"); next }
+		{ print $0, "line" }' "$tmp/lindex" >> "$tmp/index"
 done < "$tmp/lists"
 # A dropped mutant (a BAD line) leaves the index.
 if [ -s "$tmp/dropped" ]; then
@@ -383,6 +451,8 @@ fi
 # The awk program that applies one edit: FROM, TO (escaped), N, M from
 # the environment; it prints how often FROM occurs in the file and, when
 # that is M, writes the file with the Nth occurrence replaced to OUT.
+# NONL non-empty says the file does not end in a newline: awk reads its
+# last line as if it did, so the program takes that newline off again.
 # shellcheck disable=SC2016  # awk's program, not the shell's
 apply='function dec(s,   o, i, c, d) {
 	o = ""
@@ -401,6 +471,7 @@ apply='function dec(s,   o, i, c, d) {
 BEGIN { f = dec(ENVIRON["FROM"]); t = dec(ENVIRON["TO"]); n = ENVIRON["N"] + 0; m = ENVIRON["M"] + 0 }
 { s = s $0 "\n" }
 END {
+	if (ENVIRON["NONL"] != "" && s != "") s = substr(s, 1, length(s) - 1)
 	c = 0; out = ""; r = s
 	while ((i = index(r, f)) > 0) { c++; out = out substr(r, 1, i - 1) (c == n ? t : f); r = substr(r, i + length(f)) }
 	print c
@@ -411,7 +482,7 @@ END {
 # first under STATE/orig. Prints the reason and fails when an edit does
 # not apply or changes nothing.
 mutate() {
-	_d=$1 _k=$2 _s=$3
+	_d=$1 _k=$2 _s=$3 _first=
 	rm -rf "$_s/orig"
 	mkdir -p "$_s/orig"
 	: > "$_s/touched"
@@ -423,7 +494,9 @@ mutate() {
 			printf '%s\n' "$_path" >> "$_s/touched"
 		fi
 		rm -f "$_s/new"
-		_c=$(FROM=$_from TO=$_to N=$_occ M=$_occs OUT="$_s/new" awk "$apply" "$_d/$_path") || { echo "cannot read $_path"; return 1; }
+		_nonl=
+		[ ! -s "$_d/$_path" ] || [ -z "$(tail -c 1 "$_d/$_path")" ] || _nonl=1
+		_c=$(FROM=$_from TO=$_to N=$_occ M=$_occs NONL=$_nonl OUT="$_s/new" awk "$apply" "$_d/$_path") || { echo "cannot read $_path"; return 1; }
 		if [ "$_c" != "$_occs" ]; then
 			if [ "$_occs" = 1 ]; then
 				echo "($_where) FROM occurs $_c times in $_path, want once: $_from"
@@ -437,8 +510,14 @@ mutate() {
 			return 1
 		fi
 		cat "$_s/new" > "$_d/$_path" || { echo "cannot write $_path"; return 1; }
+		[ -n "$_first" ] || _first=$_where
 	done < "$_s/edits"
-	return 0
+	# Edits that undo each other make no mutant.
+	while IFS= read -r _path; do
+		cmp -s "$_s/orig/$_path" "$_d/$_path" || return 0
+	done < "$_s/touched"
+	echo "($_first) the mutant's edits together leave $(tr '\n' ' ' < "$_s/touched" | sed 's/ $//') as it was"
+	return 1
 }
 
 # restore DIR STATE: puts back the files mutate saved, and checks them.
@@ -457,7 +536,7 @@ if [ -n "$check" ]; then
 		mkdir -p "$(dirname "$s/tree/$path")" && cp "$path" "$s/tree/$path"
 	done
 	nmut=0
-	while IFS="$us" read -r k id mut where kill pass; do
+	while IFS="$us" read -r k id mut where kill pass src; do
 		nmut=$((nmut + 1))
 		if ! msg=$(mutate "$s/tree" "$k" "$s"); then
 			echo "BAD $where $id/$mut: $msg" >> "$tmp/bad"
@@ -484,8 +563,10 @@ if [ -n "$shards" ]; then
 fi
 
 # --- checks -----------------------------------------------------------------
-# run DIR CHECK LOG: runs CHECK in DIR, its output to LOG. 0 it passed,
-# 1 it refused in its kind's way, 3 it failed otherwise, 4 it timed out.
+# run DIR CHECK LOG: runs CHECK in DIR, its output to LOG, its stdin
+# /dev/null (a check that reads stdin would eat the loop's list). 0 it
+# passed, 1 it refused in its kind's way, 3 it failed otherwise, 4 it
+# timed out.
 run() {
 	_d=$1 _log=$3
 	set -f
@@ -498,49 +579,53 @@ run() {
 	case $_kind in
 	verus)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec $_to cargo verus focus --locked -p "$1" ${VERUS_CARGO_FLAGS:-} -- ${2:+--verify-only-module "$2"} ${VERUS_THREADS:+--num-threads "$VERUS_THREADS"} ${VERUS_FLAGS:-}) > "$_log" 2>&1
+		(cd "$_d" && exec $_to cargo verus focus --locked -p "$1" ${VERUS_CARGO_FLAGS:-} -- ${2:+--verify-only-module "$2"} ${VERUS_THREADS:+--num-threads "$VERUS_THREADS"} ${VERUS_FLAGS:-}) < /dev/null > "$_log" 2>&1
 		;;
 	kani)
 		# shellcheck disable=SC2086
-		(cd "$_d" && KANI_CRATES=$1 KANI_HARNESS=$2 KANI_ONLY='' KANI_EXCLUDE='' KANI_SHARD='' KANI_SHARDS='' KANI_NONE='' KANI_JOBS='' exec $_to sh "$here/kani.sh") > "$_log" 2>&1
+		(cd "$_d" && KANI_CRATES=$1 KANI_HARNESS=$2 KANI_ONLY='' KANI_EXCLUDE='' KANI_SHARD='' KANI_SHARDS='' KANI_NONE='' KANI_JOBS='' exec $_to sh "$here/kani.sh" ${KANI_ARGS:-}) < /dev/null > "$_log" 2>&1
 		;;
 	test)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec $_to cargo test --locked -p "$1" ${MUTANTS_CARGO_FLAGS:-} -- ${2:+"$2"}) > "$_log" 2>&1
+		(cd "$_d" && exec $_to cargo test --locked -p "$1" ${MUTANTS_CARGO_FLAGS:-} -- ${2:+"$2"}) < /dev/null > "$_log" 2>&1
 		;;
 	build)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec $_to cargo check --locked -p "$1" --all-targets ${MUTANTS_CARGO_FLAGS:-}) > "$_log" 2>&1
+		(cd "$_d" && exec $_to cargo check --locked -p "$1" --all-targets ${MUTANTS_CARGO_FLAGS:-}) < /dev/null > "$_log" 2>&1
 		;;
 	make)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec $_to make "$1") > "$_log" 2>&1
+		(cd "$_d" && exec $_to make "$1") < /dev/null > "$_log" 2>&1
 		;;
 	esac
 	_rc=$?
 	set +f
 	[ "$_rc" -eq 0 ] && return 0
 	[ -n "$_to" ] && case $_rc in 124 | 137 | 143) return 4 ;; esac
+	# The kind's own line, at the start of a line: a compiler error that
+	# quotes it (compile_error!) is no kill.
 	case $_kind in
-	verus) grep -Eq 'verification results:: [0-9]+ verified, [1-9][0-9]* errors?' "$_log" && return 1 ;;
-	kani) grep -q 'VERIFICATION:- FAILED' "$_log" && return 1 ;;
-	test) grep -q 'test result: FAILED' "$_log" && return 1 ;;
-	build | make) return 1 ;;
+	verus) grep -Eq '^verification results:: [0-9]+ verified, [1-9][0-9]* errors?' "$_log" && return 1 ;;
+	kani) grep -q '^VERIFICATION:- FAILED' "$_log" && return 1 ;;
+	test) grep -q '^test result: FAILED' "$_log" && ! grep -q '^error: could not compile' "$_log" && return 1 ;;
+	build) grep -q '^error: could not compile' "$_log" && return 1 ;;
+	make) return 1 ;;
 	esac
 	return 3
 }
 
 # first LOG CHECK: the line of LOG that says why: for a test or kani
-# check the first panic or failed check, else the first error line with
-# the file:line rustc puts under it.
+# check the first panic or failed check, unless cargo could not compile;
+# else the first error line with the file:line rustc puts under it.
 first() {
 	awk -v kind="${2%% *}" '
+		/^error: could not compile/ { cc = 1 }
 		e == "" && /^error/ { e = $0; next }
 		e != "" && l == "" && /^ *--> / { l = $0; sub(/^ *--> /, "", l) }
 		k == "" && (/panicked at/ || /Failed Checks:/ || /VERIFICATION:- FAILED/ || /test result: FAILED/) { k = $0 }
 		END {
 			if (e != "") { s = e; if (l != "") s = s " (" l ")" }
-			if (k != "" && (e == "" || kind == "test" || kind == "kani")) s = k
+			if (k != "" && (e == "" || ((kind == "test" || kind == "kani") && !cc))) s = k
 			if (s == "") s = "(no error line)"
 			gsub(/[ \t]+/, " ", s)
 			print substr(s, 1, 240)
@@ -548,13 +633,59 @@ first() {
 }
 
 # --- the run ----------------------------------------------------------------
+# sums DIR: a line for each file under DIR, `CRC SIZE ./PATH`, sorted;
+# others DIR: every other path (directories, links), sorted.
+sums() { (cd "$1" && find . -type f -exec cksum {} +) | LC_ALL=C sort; }
+others() { (cd "$1" && find . ! -type f) | LC_ALL=C sort; }
+
+# clean TREE STATE: puts TREE back as the unmutated tree has it, after a
+# mutant and its checks: a path a check created goes, a file the mutant
+# or a check changed or deleted comes back from the pristine copy (with
+# cat, so its time is new and cargo builds it again), and TREE is then
+# checked against that copy.
+clean() {
+	_t=$1 _st=$2
+	others "$_t" > "$_st/others" || return 1
+	LC_ALL=C comm -13 "$tmp/pristine.others" "$_st/others" > "$_st/extra"
+	sums "$_t" > "$_st/sums" || return 1
+	LC_ALL=C comm -13 "$tmp/pristine.sums" "$_st/sums" | cut -d ' ' -f 3- > "$_st/changed"
+	# A file the unmutated tree lacks goes; one it has is restored below.
+	while IFS= read -r _p; do
+		[ -f "$tmp/pristine/$_p" ] || [ -d "$tmp/pristine/$_p" ] || printf '%s\n' "$_p" >> "$_st/extra"
+	done < "$_st/changed"
+	while IFS= read -r _p; do
+		rm -rf "${_t:?}/$_p" || return 1
+	done < "$_st/extra"
+	# What the unmutated tree has and TREE lacks or holds otherwise.
+	(cd "$tmp/pristine" && LC_ALL=C comm -23 "$tmp/pristine.others" "$_st/others" | while IFS= read -r _p; do
+		[ -e "$_t/$_p" ] || [ -L "$_t/$_p" ] || cp -RP "$_p" "$_t/$_p" || exit 1
+	done) || return 1
+	LC_ALL=C comm -23 "$tmp/pristine.sums" "$_st/sums" | cut -d ' ' -f 3- | while IFS= read -r _p; do
+		mkdir -p "$(dirname "$_t/$_p")" && cat "$tmp/pristine/$_p" > "$_t/$_p" || exit 1
+	done || return 1
+	sums "$_t" | cmp -s - "$tmp/pristine.sums" && others "$_t" | cmp -s - "$tmp/pristine.others"
+}
+
 nidx=$(wc -l < "$tmp/index" | tr -d ' ')
 snap=
 if [ "$nidx" -gt 0 ]; then
 	# A copy of the tracked tree as the working tree has it.
-	snap=$(GIT_AUTHOR_NAME=mutants GIT_AUTHOR_EMAIL=mutants@localhost GIT_COMMITTER_NAME=mutants GIT_COMMITTER_EMAIL=mutants@localhost git stash create 2>/dev/null) || snap=
+	# An empty answer is a tree with no change; a stash that fails is no
+	# copy, and HEAD would stand in for a working tree nobody checked.
+	snap=$(GIT_AUTHOR_NAME=mutants GIT_AUTHOR_EMAIL=mutants@localhost GIT_COMMITTER_NAME=mutants GIT_COMMITTER_EMAIL=mutants@localhost git stash create 2> "$tmp/stash.err") || {
+		echo "mutants: git stash create fails, so the working tree cannot be copied: $(head -n 1 "$tmp/stash.err")" >&2
+		exit 2
+	}
 	[ -n "$snap" ] || snap=HEAD
 	git archive --format=tar "$snap" > "$tmp/tree.tar" || { echo "mutants: git archive $snap fails" >&2; exit 2; }
+	if ! { mkdir -p "$tmp/pristine" && tar -xf "$tmp/tree.tar" -C "$tmp/pristine"; }; then
+		echo "mutants: cannot copy the tree" >&2
+		exit 2
+	fi
+	if ! { sums "$tmp/pristine" > "$tmp/pristine.sums" && others "$tmp/pristine" > "$tmp/pristine.others"; }; then
+		echo "mutants: cannot read the copy of the tree" >&2
+		exit 2
+	fi
 fi
 tree=$(git rev-parse "$commit^{tree}")
 [ -z "$snap" ] || [ "$snap" = HEAD ] || tree=$(git rev-parse "$snap^{tree}")
@@ -575,7 +706,7 @@ if [ "$nidx" -gt 0 ]; then
 	c1=$(copy 1) || { echo "mutants: cannot copy the tree" >&2; exit 2; }
 	# Each distinct check, once on the unmutated copy, with no limit:
 	# the first build is the long one, and the check's own timeout holds.
-	while IFS="$us" read -r k id mut where kill pass; do
+	while IFS="$us" read -r k id mut where kill pass src; do
 		case $kill in equivalent:*) ;; *) printf '%s\n' "$kill" ;; esac
 		[ -z "$pass" ] || passes "$pass"
 	done < "$tmp/index" | awk '!seen[$0]++' > "$tmp/checks"
@@ -589,6 +720,8 @@ if [ "$nidx" -gt 0 ]; then
 		fi
 		echo "control: $ch passes"
 	done < "$tmp/checks"
+	# What the control runs wrote into the tree goes before any mutant.
+	clean "$c1/tree" "$c1/state" || { echo "mutants: cannot put the copy back after the control runs" >&2; exit 2; }
 fi
 
 # worker J: the mutants of index.J in copy J, one result line each to
@@ -597,7 +730,7 @@ worker() {
 	_j=$1
 	_c=$(copy "$_j") || { echo "FATAL${tab}cannot copy the tree" >> "$tmp/results.$_j"; return; }
 	export CARGO_TARGET_DIR="$_c/target"
-	while IFS="$us" read -r k id mut where kill pass; do
+	while IFS="$us" read -r k id mut where kill pass src; do
 		out=
 		if ! msg=$(mutate "$_c/tree" "$k" "$_c/state"); then
 			out="BAD${tab}BAD $where $id/$mut: $msg"
@@ -608,7 +741,13 @@ worker() {
 					_tmo=$tmo run "$_c/tree" "$p" "$_c/state/log"
 					case $? in
 					0) ;;
-					1) out="BAD${tab}BAD $where $id/$mut: refused by $p, which the line says it passes: $(first "$_c/state/log" "$p")" ;;
+					1)
+						if [ "$src" = list ]; then
+							out="BAD${tab}BAD $where $id/$mut: marked equivalent, but refused by $p, a KILL check of its list: $(first "$_c/state/log" "$p")"
+						else
+							out="BAD${tab}BAD $where $id/$mut: refused by $p, which the line says it passes: $(first "$_c/state/log" "$p")"
+						fi
+						;;
 					3) out="BAD${tab}BAD $where $id/$mut: $p fails before it checks anything (the mutant does not build?): $(first "$_c/state/log" "$p")" ;;
 					4) out="TIMEOUT${tab}TIMEOUT $id/$mut by $p: no answer in $tmo s" ;;
 					esac
@@ -623,14 +762,19 @@ worker() {
 					case $? in
 					0) out="SURVIVED${tab}SURVIVED $id/$mut by $kill: it passed" ;;
 					1) out="KILLED${tab}KILLED $id/$mut by $kill: $(first "$_c/state/log" "$kill")" ;;
-					3) out="BAD${tab}BAD $where $id/$mut: $kill fails before it checks anything (the mutant does not build? the kind build counts that): $(first "$_c/state/log" "$kill")" ;;
+					3)
+						case $kill in
+						build\ *) out="BAD${tab}BAD $where $id/$mut: $kill fails with no \`error: could not compile\` line (cargo stopped before the compiler?): $(first "$_c/state/log" "$kill")" ;;
+						*) out="BAD${tab}BAD $where $id/$mut: $kill fails before it checks anything (the mutant does not build? the kind build counts that): $(first "$_c/state/log" "$kill")" ;;
+						esac
+						;;
 					4) out="TIMEOUT${tab}TIMEOUT $id/$mut by $kill: no answer in $tmo s" ;;
 					esac
 					;;
 				esac
 			fi
 		fi
-		if ! restore "$_c/tree" "$_c/state"; then
+		if ! clean "$_c/tree" "$_c/state"; then
 			echo "FATAL${tab}cannot restore the files of $id/$mut in copy $_j" >> "$tmp/results.$_j"
 			return
 		fi
@@ -665,7 +809,7 @@ cat "$tmp"/results.* 2>/dev/null | grep -q "^FATAL$tab" && exit 2
 cat "$tmp"/results.* 2>/dev/null | sort -n -k 1,1 > "$tmp/results"
 killed=0 equiv=0 survived=0 timeouts=0
 echo "mutants: the table (theorem, mutant, outcome):"
-while IFS="$us" read -r k id mut where kill pass; do
+while IFS="$us" read -r k id mut where kill pass src; do
 	o=$(awk -F '\t' -v k="$k" '$1 == k { print $2; exit }' "$tmp/results")
 	echo "$id $mut ${o:-NOT-RUN}"
 	case $o in
