@@ -12,7 +12,8 @@
 # ignoring TERM, with a child that ignores it too. Each case spells out
 # the lines it expects:
 #   - a list whose mutants are all killed or equivalent passes: verus,
-#     test, kani, build and make kills, a PASS check that passes first,
+#     test, kani, build and make kills (a kani kill with the file:line
+#     Kani prints under its failed check), a PASS check that passes first,
 #     a mutant of two edits (one of them spanning lines, with \n, \t and
 #     \\ escapes), FILE#N/M, the two control passes of each distinct
 #     check (once each, then each again after all of them), the
@@ -129,8 +130,7 @@ if grep -rq KANI_CBMC6 src; then
 	exit 1
 fi
 if grep -rq BROKEN_KANI src; then
-	echo "Failed Checks: assertion failed: x == 1 File: \"src/a.rs\", line 2"
-	echo "VERIFICATION:- FAILED"
+	printf '\nSUMMARY:\n ** 1 of 1 failed\nFailed Checks: assertion failed: x == 1\n File: "src/a.rs", line 2, in core::check_one\n\nVERIFICATION:- FAILED\n'
 	exit 1
 fi
 echo "VERIFICATION:- SUCCESSFUL"
@@ -332,7 +332,7 @@ control: test core passes
 control: each check passes again, run after all of them
 KILLED GOOD/g1 by verus core a: error: postcondition not satisfied (src/a.rs:1:1)
 KILLED GOOD/g2 by test core one: thread 'tests::one' panicked at src/a.rs:9:5:
-KILLED GOOD/g3 by kani core check_one: Failed Checks: assertion failed: x == 1 File: \"src/a.rs\", line 2
+KILLED GOOD/g3 by kani core check_one: Failed Checks: assertion failed: x == 1 (src/a.rs:2)
 KILLED GOOD/g4 by build core: error[E0425]: cannot find value \`z\` in this scope (src/a.rs:2:5)
 KILLED GOOD/g5 by make both: (no error line)
 KILLED GOOD/g6 by verus core a: error: postcondition not satisfied (src/a.rs:1:1)

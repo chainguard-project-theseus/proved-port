@@ -836,18 +836,24 @@ run() {
 # first LOG CHECK: the line of LOG that says why: the runner's own
 # (`error: mutants:`, which run adds) when there is one; for a test or
 # kani check the first panic or failed check, unless cargo could not
-# compile; else the first error line with the file:line rustc puts under
-# it.
+# compile, a failed check with the file:line Kani puts under it (Kani
+# 0.68.0's cbmc_property_renderer.rs: ` File: "F", line N, in FN`);
+# else the first error line with the file:line rustc puts under it.
 first() {
 	awk -v kind="${2%% *}" '
 		m == "" && /^error: mutants: / { m = $0 }
 		/^error: could not compile/ { cc = 1 }
 		e == "" && /^error/ { e = $0; next }
 		e != "" && l == "" && /^ *--> / { l = $0; sub(/^ *--> /, "", l) }
-		k == "" && (/panicked at/ || /Failed Checks:/ || /VERIFICATION:- FAILED/ || /test result: FAILED/) { k = $0 }
+		fl && NR == fl + 1 && /^ *File: "[^"]*", line [0-9]+/ {
+			kl = $0; sub(/^ *File: "/, "", kl)
+			ln = kl; sub(/", line [0-9]+.*/, "", kl); sub(/^.*", line /, "", ln); sub(/[^0-9].*/, "", ln)
+			kl = kl ":" ln
+		}
+		k == "" && (/panicked at/ || /Failed Checks:/ || /VERIFICATION:- FAILED/ || /test result: FAILED/) { k = $0; if (/Failed Checks:/) fl = NR }
 		END {
 			if (e != "") { s = e; if (l != "") s = s " (" l ")" }
-			if (k != "" && (e == "" || ((kind == "test" || kind == "kani") && !cc))) s = k
+			if (k != "" && (e == "" || ((kind == "test" || kind == "kani") && !cc))) { s = k; if (kl != "") s = s " (" kl ")" }
 			if (m != "") s = m
 			if (s == "") s = "(no error line)"
 			gsub(/[ \t]+/, " ", s)
