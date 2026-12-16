@@ -1217,8 +1217,8 @@ takes the kit. It installs:
   `perf-budget.sh`, `perf-budget.rs`, `skip-summary.sh`,
   `glibc-max.sh`, `known-failures.sh`, `header-check.sh`, `abi-elf.sh`,
   `kani-quotes.sh`, `deviations.sh`, `ledger-active.sh`,
-  `known-cites.sh`, `consumers.sh`, `fuzz-diff.h`, `fuzz-diff.c` and
-  `VERUS-FILES` (`kit/make`);
+  `known-cites.sh`, `consumers.sh`, `mutants.sh`, `fuzz-diff.h`,
+  `fuzz-diff.c` and `VERUS-FILES` (`kit/make`);
 - `/usr/share/proved-port/templates/`: all of `kit/templates`, under
   their own names;
 - `/usr/share/proved-port/CHANGELOG.md`: `kit/CHANGELOG.md`, each
@@ -1228,8 +1228,9 @@ takes the kit. It installs:
 A port takes it this way:
 
 - It pins the package, `theseus-proved-port~X.Y.Z`, in the packages of
-  every check that runs a kit target (`.chainguard/ci/verus.yaml`, and
-  lint.yaml's `source-rules`, which runs `make lint-unsafe`) and
+  every check that runs a kit target (`.chainguard/ci/verus.yaml`,
+  `.chainguard/ci/mutants.yaml`, and lint.yaml's `source-rules`, which
+  runs `make lint-unsafe`) and
   in the environment development sessions and the deps agent install
   (`.chainguard/develop.yaml`, or the file its `from:` names).
 - Its Makefile sets its variables, then names the same release and

@@ -36,7 +36,7 @@ here (the kit's `mutants.sh` gives the list's form):
 - {MUTANT}: {WHAT_REFUSED_IT}.
 - {MUTANT}: equivalent: {WHY_NOTHING_HAS_TO_REFUSE_IT}.
 
-The mutants were run at {COMMIT}: {the mutants check of pull request
+The mutants were run at {COMMIT}: {The mutants check of pull request
 #N | `make verus-mutants` there}, {K} killed, {E} equivalent.
 
 A statement no mutant can break says nothing; add the mutant that shows

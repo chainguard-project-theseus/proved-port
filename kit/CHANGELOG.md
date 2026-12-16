@@ -26,13 +26,19 @@ where it reports drift.
   in FROM and TO, and several lines with one MUTANT for a mutant of
   several edits. KILL is `verus CRATE [MODULE]` (a focused `cargo verus
   focus` run with the port's `VERUS_CARGO_FLAGS`, `VERUS_FLAGS` and
-  `VERUS_THREADS` reports an error), `kani CRATE HARNESS` (kani.sh with
-  `KANI_HARNESS`), `test CRATE [FILTER]`, `build CRATE` (the compiler
-  refuses it), `make TARGET`, or `equivalent: REASON`; PASS names checks
-  the mutant must pass first. The runner copies the tracked tree, runs
-  each distinct check once on the unmutated copy (exit 2 if one fails),
-  then each mutant under `MUTANTS_TIMEOUT` seconds (1800), restoring
-  and comparing its files after it. It prints `KILLED`, `SURVIVED`,
+  `VERUS_THREADS` reports an error; CRATE one of `VERUS_CRATES` when it
+  is set), `kani CRATE HARNESS` (kani.sh with `KANI_HARNESS` and the
+  port's `KANI_ARGS`), `test CRATE [FILTER]` (a test fails, after the
+  crate compiled), `build CRATE` (the compiler refuses it: cargo's
+  `could not compile`), `make TARGET`, or `equivalent: REASON`; PASS
+  names checks the mutant must pass first, and an equivalent mutant
+  with no PASS must pass its list's KILL checks. The runner copies the
+  tracked tree, runs each distinct check once on the unmutated copy
+  (exit 2 if one fails), then each mutant, each of its checks under
+  `MUTANTS_TIMEOUT` seconds (1800), with stdin from `/dev/null`; after
+  the control runs and after each mutant it puts the copy back as the
+  tree has it (files restored, files a check created deleted) and
+  compares it. It prints `KILLED`, `SURVIVED`,
   `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
   mutant and outcome, and a summary naming the commit and tree, and
   exits 0 only when every mutant is killed by its KILL or equivalent.
@@ -81,7 +87,10 @@ where it reports drift.
    script, or a list for an interim check in the same form, moves to
    the kit's runner by deleting the script and calling `make
    verus-mutants VERUS_BASE="${CHAINGUARD_BASE_REVISION:?}"` from the
-   check, as the template's `mutants` does.
+   check, as the template's `mutants` does. A change to what a list's
+   checks read beyond the list, its theorem and its FILEs (a spec in
+   another file, a test, the Makefile) selects no list: run `make
+   verus-mutants VERUS_BASE=none` for it.
 
 ## 0.4.13
 
