@@ -21,7 +21,7 @@
 #     shards, jobs, a failure, the fail pattern (each harness's line
 #     once, after `Thread N: ` too), the version check, a selection
 #     with no harnesses with and without KANI_NONE, one name in several
-#     files;
+#     files, a flag word that is a file pattern;
 #   - headers.sh holds the kit's Verus files (kit/make/VERUS-FILES) and
 #     no other to the installed templates: it passes them as the port
 #     fills them, with or without a `# kit:` line, fails on drift, reads
@@ -1262,6 +1262,11 @@ exact_pkg "--package= in KANI_FLAGS" --package=alpha
 refuses "KANI_EXACT=yes with --workspace in ARGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
   sh "$k" --features q8 --workspace
 exact_pkg "--workspace in ARGS" --workspace
+# No flag word is a file pattern (set -f): with a target directory in
+# the port, `targe[t]` reaches cargo as written.
+mkdir -p "$port/target"
+runs "a flag word that is a file pattern, as written" "kani -p=beta --target-dir targe[t] --harness b_one" \
+  KANI_CRATES=beta KANI_HARNESS=b_one KANI_FLAGS='--target-dir targe[t]' sh "$k"
 refuses "KANI_JOBS with regular output" 2 KANI_JOBS=4 KANI_FORMAT=regular sh "$k"
 refuses "KANI_SHARD past KANI_SHARDS" 2 KANI_SHARD=3 KANI_SHARDS=2 sh "$k"
 refuses "KANI_SHARDS 0" 2 KANI_SHARD=0 KANI_SHARDS=0 sh "$k"
