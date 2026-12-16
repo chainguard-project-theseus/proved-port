@@ -9,13 +9,16 @@
 # file cargo cannot resolve), KANI_EXTRA has a kani check name another
 # harness beside its own, KANI_TWICE its own twice, LONGKANI and
 # LONGBUILD a kani or a build check with a reason of over 240 characters,
+# KANI_FAILPAT a kani check that prints its verdict before its failed
+# check (as kani.sh does under KANI_FAIL_PATTERN),
 # FAKE every check with a compiler error that
 # quotes the kinds' lines, HANG makes it hang, STUBBORN makes it hang
 # ignoring TERM, with a child that ignores it too. Each case spells out
 # the lines it expects:
 #   - a list whose mutants are all killed or equivalent passes: verus,
 #     test, kani, build and make kills (a kani kill with the file:line
-#     Kani prints under its failed check), a PASS check that passes first,
+#     Kani prints under its failed check, also when its verdict comes
+#     first), a PASS check that passes first,
 #     a mutant of two edits (one of them spanning lines, with \n, \t and
 #     \\ escapes), FILE#N/M, the two control passes of each distinct
 #     check (once each, then each again after all of them), the
@@ -137,6 +140,12 @@ if grep -rq KANI_OOM src; then
 fi
 if grep -rq KANI_CBMC6 src; then
 	printf '\nCBMC failed with status 6\nVERIFICATION:- FAILED\n'
+	exit 1
+fi
+# kani.sh under KANI_FAIL_PATTERN: the lines the pattern keeps (the
+# verdict among them) first, then the tail of the log.
+if grep -rq KANI_FAILPAT src; then
+	printf 'VERIFICATION:- FAILED\nComplete - 0 successfully verified harnesses, 1 failures, 1 total.\n\nSUMMARY:\n ** 1 of 1 failed\nFailed Checks: assertion failed: x == 1\n File: "src/a.rs", line 2, in core::check_one\n\nVERIFICATION:- FAILED\n'
 	exit 1
 fi
 if grep -rq LONGKANI src; then
@@ -558,6 +567,8 @@ row KTWICE kw1 src/a.rs 'fn one' 'fn one /* KANI_TWICE BROKEN_KANI */' 'kani cor
 theorem KLONG kl1 kl2
 row KLONG kl1 src/a.rs 'fn one' 'fn one /* LONGKANI */' 'kani core check_one'
 row KLONG kl2 src/a.rs 'let y' 'let y = LONGBUILD; let w' 'build core'
+theorem KPAT kp1
+row KPAT kp1 src/a.rs 'fn one' 'fn one /* KANI_FAILPAT */' 'kani core check_one'
 theorem JOBSTATE js1 js2
 row JOBSTATE js1 src/a.rs 'fn one' 'fn one /* harmless */' 'equivalent: a comment' 'make leave'
 row JOBSTATE js2 src/a.rs 'fn two' 'fn two /* harmless */' 'make needleft'
@@ -812,6 +823,8 @@ kl1=$(printf 'Failed Checks: assertion failed: %s' "$(awk 'BEGIN { while (n++ < 
 kl2=$(printf 'error[E0308]: mismatched types: %s' "$(awk 'BEGIN { while (n++ < 300) printf "y" }')" | cut -c1-240)
 one KLONG 0 "KILLED KLONG/kl1 by kani core check_one: $kl1 (src/a.rs:2)" \
 	"KILLED KLONG/kl2 by build core: $kl2 (src/a.rs:2:5)"
+# A verdict before the failed check: the failed check and its file:line.
+one KPAT 0 'KILLED KPAT/kp1 by kani core check_one: Failed Checks: assertion failed: x == 1 (src/a.rs:2)'
 # A KILL check that passes only once a PASS check of another mutant left
 # a file in CARGO_TARGET_DIR, and leaves it as it refuses: in one job it
 # passes after its control run there, so the comment survives; with two

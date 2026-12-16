@@ -845,7 +845,10 @@ run() {
 # (`error: mutants:`, which run adds) when there is one; for a test or
 # kani check the first panic or failed check, unless cargo could not
 # compile, a failed check with the file:line Kani puts under it (Kani
-# 0.68.0's cbmc_property_renderer.rs: ` File: "F", line N, in FN`);
+# 0.68.0's cbmc_property_renderer.rs: ` File: "F", line N, in FN`), and
+# the verdict (`VERIFICATION:- FAILED`, `test result: FAILED`) only when
+# neither comes, wherever it stands (kani.sh under KANI_FAIL_PATTERN
+# prints it before the tail that holds the failed check);
 # else the first error line with the file:line rustc puts under it. The
 # line, its blanks squeezed, is cut to 240 characters before the
 # file:line goes after it, so that a long one keeps its place.
@@ -860,8 +863,10 @@ first() {
 			ln = kl; sub(/", line [0-9]+.*/, "", kl); sub(/^.*", line /, "", ln); sub(/[^0-9].*/, "", ln)
 			kl = kl ":" ln
 		}
-		k == "" && (/panicked at/ || /Failed Checks:/ || /VERIFICATION:- FAILED/ || /test result: FAILED/) { k = $0; if (/Failed Checks:/) fl = NR }
+		k == "" && (/panicked at/ || /Failed Checks:/) { k = $0; if (/Failed Checks:/) fl = NR }
+		v == "" && (/VERIFICATION:- FAILED/ || /test result: FAILED/) { v = $0 }
 		END {
+			if (k == "") k = v
 			if (e != "") { s = e; x = l }
 			if (k != "" && (e == "" || ((kind == "test" || kind == "kani") && !cc))) { s = k; x = kl }
 			if (m != "") { s = m; x = "" }
