@@ -21,7 +21,8 @@
 #     not build, a PASS check that refuses, an equivalent mutant a PASS
 #     check refuses, an unknown check, a MUTANT its theorem lacks, a
 #     missing theorem file, lines of a mutant apart, a later line with a
-#     KILL, malformed lines and FILE#N/M forms, an empty MUTANT on the
+#     KILL, malformed lines, FILE#N/M forms and FILEs git would not print
+#     (src//a.rs, ./src/a.rs), an empty MUTANT on the
 #     last line, an equivalent mutant with no reason, a file that does
 #     not exist, an empty list, edits that undo each other, a verus check
 #     of a crate VERUS_CRATES leaves out, a compiler error that quotes a
@@ -333,7 +334,7 @@ row APART a1 src/a.rs 'let x' 'let _x' ''
 theorem LATER l1
 row LATER l1 src/a.rs 'fn one' 'fn one /* BROKEN_TEST */' 'test core'
 row LATER l1 src/a.rs 'fn two' 'fn two /* x */' 'test core'
-theorem FORM f1 f2 f3 f4 f5 f6 f7 f8 f9
+theorem FORM f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12
 printf 'f1\tsrc/a.rs\tfn one\n' >> verus/mutants/FORM.tsv
 row FORM f2 'src/a.rs#3/2' '2;' 'x' 'test core'
 row FORM f3 'src/a.rs#1/1' 'fn one' 'x' 'test core'
@@ -343,6 +344,9 @@ row FORM f6 '../a.rs' 'fn one' 'x' 'test core'
 row FORM f7 src/a.rs '' 'x' 'test core'
 row FORM f8 src/a.rs 'fn one' 'x' 'equivalent:'
 row FORM 'f 9' src/a.rs 'fn one' 'x' 'test core'
+row FORM f10 'src//a.rs' 'fn one' 'x' 'test core'
+row FORM f11 'src/a.rs/' 'fn one' 'x' 'test core'
+row FORM f12 './src/a.rs' 'fn one' 'x' 'test core'
 theorem NOFILE nf1
 row NOFILE nf1 src/none.rs 'fn one' 'x' 'test core'
 theorem EMPTY
@@ -475,11 +479,14 @@ one FORM 1 'BAD verus/mutants/FORM.tsv:1 FORM/f1: want MUTANT<TAB>FILE<TAB>FROM<
 	'BAD verus/mutants/FORM.tsv:3 FORM/f3: want FILE#N/M, the Nth of M occurrences (1 <= N <= M, M >= 2; a FROM that occurs once takes FILE alone): src/a.rs#1/1' \
 	'BAD verus/mutants/FORM.tsv:4 FORM/f4: want FILE#N/M, the Nth of M occurrences (1 <= N <= M, M >= 2; a FROM that occurs once takes FILE alone): src/a.rs#01/2' \
 	'BAD verus/mutants/FORM.tsv:5 FORM/f5: a mutant marked equivalent names one place: widen FROM until it occurs once and write FILE alone: src/a.rs#1/2' \
-	'BAD verus/mutants/FORM.tsv:6 FORM/f6: FILE is a path from the root, with no . or .. part: ../a.rs' \
+	'BAD verus/mutants/FORM.tsv:6 FORM/f6: FILE is a path from the root as git prints it, with no . or .. part, no // and no / at either end: ../a.rs' \
 	'BAD verus/mutants/FORM.tsv:7 FORM/f7: FROM is empty' \
 	'BAD verus/mutants/FORM.tsv:8 FORM/f8: a mutant marked equivalent gives the reason: `equivalent: REASON`' \
 	'BAD verus/mutants/FORM.tsv:9 FORM/f 9: MUTANT is letters, digits, _, . and -: f 9' \
-	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 0 survived, 0 timeouts, 9 bad, in 1 lists"
+	'BAD verus/mutants/FORM.tsv:10 FORM/f10: FILE is a path from the root as git prints it, with no . or .. part, no // and no / at either end: src//a.rs' \
+	'BAD verus/mutants/FORM.tsv:11 FORM/f11: FILE is a path from the root as git prints it, with no . or .. part, no // and no / at either end: src/a.rs/' \
+	'BAD verus/mutants/FORM.tsv:12 FORM/f12: FILE is a path from the root as git prints it, with no . or .. part, no // and no / at either end: ./src/a.rs' \
+	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 0 survived, 0 timeouts, 12 bad, in 1 lists"
 one NOFILE 1 'BAD verus/mutants/NOFILE.tsv:1 NOFILE/nf1: no file src/none.rs'
 one EMPTY 1 'BAD verus/mutants/EMPTY.tsv:1 EMPTY: no mutant in the list'
 one TRAIL 1 "KILLED TRAIL/t1 by test core: thread 'tests::one' panicked at src/a.rs:9:5:" \

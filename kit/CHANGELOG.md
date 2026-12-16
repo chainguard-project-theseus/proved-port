@@ -43,7 +43,8 @@ where it reports drift.
   tab-separated line per edit: `MUTANT FILE FROM TO KILL [PASS]`, with
   `FILE#N/M` for the Nth of M occurrences of FROM, `\n`, `\t` and `\\`
   in FROM and TO, and several lines with one MUTANT for a mutant of
-  several edits; FILE is a file git tracks, and no symbolic link. KILL is `verus CRATE [MODULE]` (a focused `cargo verus
+  several edits; FILE is a file git tracks, and no symbolic link, written
+  as git prints it (no `./`, no `//`). KILL is `verus CRATE [MODULE]` (a focused `cargo verus
   focus` run with the port's `VERUS_CARGO_FLAGS`, `VERUS_FLAGS` and
   `VERUS_THREADS` reports an error; CRATE one of `VERUS_CRATES` when it
   is set), `kani CRATE HARNESS` (kani.sh with `KANI_HARNESS` and the

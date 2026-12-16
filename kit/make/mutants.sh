@@ -20,9 +20,10 @@
 #           turns that off). Consecutive lines with one MUTANT are one
 #           mutant made of several edits, applied in order; the later
 #           lines leave KILL and PASS empty.
-#   FILE    a path from the port's root, or `FILE#N/M` for the Nth of M
-#           occurrences of a FROM that occurs more than once (1 <= N <=
-#           M, M >= 2, each at most 9 digits).
+#   FILE    a path from the port's root as git prints it (no `.` or
+#           `..` part, no `//`, no `/` at either end), or `FILE#N/M` for
+#           the Nth of M occurrences of a FROM that occurs more than once
+#           (1 <= N <= M, M >= 2, each at most 9 digits).
 #   FROM    text that occurs exactly once in FILE (exactly M times for
 #           FILE#N/M), counted left to right over the whole file, not
 #           overlapping. `\n` is a newline, `\t` a tab and `\\` a
@@ -366,7 +367,9 @@ parse() {
 			occ = n; occs = m
 			if (mkill ~ /^equivalent:/) { bad("a mutant marked equivalent names one place: widen FROM until it occurs once and write FILE alone: " file); next }
 		}
-		if (path == "" || path ~ /^\// || path ~ /(^|\/)\.\.?(\/|$)/) { bad("FILE is a path from the root, with no . or .. part: " file); next }
+		# As git prints it: the run compares FILE with the names in the
+		# lists of git ls-files and git diff, which hold no src//a.rs.
+		if (path == "" || path ~ /^\// || path ~ /\/$/ || path ~ /\/\// || path ~ /(^|\/)\.\.?(\/|$)/) { bad("FILE is a path from the root as git prints it, with no . or .. part, no // and no / at either end: " file); next }
 		if (from == "") { bad("FROM is empty"); next }
 		if (mkill ~ /^equivalent:/ && mkill !~ /^equivalent: ./) {
 			bad("a mutant marked equivalent gives the reason: `equivalent: REASON`"); next
