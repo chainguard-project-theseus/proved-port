@@ -83,6 +83,12 @@ where it reports drift.
   mutants.yaml beside verus.yaml.
 - `make kit-calls` (`proved-port-calls`) counts `MUTANTS_` among the
   kit's variables, which a call rule may not let a check set (#284).
+- The counter's lockfile (`kit/count/Cargo.lock`) moves its crates to
+  their latest compatible releases: hashbrown 0.17.1 to 0.17.2, itoa
+  1.0.18 to 1.0.19, memchr 2.8.3 to 2.8.4, serde, serde_core and
+  serde_derive 1.0.229 to 1.0.230, serde_json 1.0.154 to 1.0.157, syn
+  3.0.9 to 3.0.10, toml 1.2.1 to 1.2.3 and toml_parser 1.1.5 to 1.1.7.
+  What the counter reports is unchanged.
 
 ### Porting notes
 
@@ -93,7 +99,8 @@ where it reports drift.
 2. Optional: a port whose verus check prints such a summary with a
    script of its own can drop that script and run `make verus` as the
    template's proofs step does.
-3. To run proof mutants in CI, copy
+3. Nothing to change for the counter's lockfile moves.
+4. To run proof mutants in CI, copy
    `/usr/share/proved-port/templates/.chainguard/ci/mutants.yaml` to
    `.chainguard/ci/mutants.yaml`, with `{VERUS_RELEASE}`,
    `{KANI_RELEASE}` and `{KIT_VERSION}` as verus.yaml has them (no Kani
@@ -104,7 +111,7 @@ where it reports drift.
    sessions' environment if they are not there already. Once added,
    `mutants` and `mutants-check` stay: Checks refuses a change that
    deselects a check.
-4. Then write each theorem's mutants as `verus/mutants/<ID>.tsv` (the
+5. Then write each theorem's mutants as `verus/mutants/<ID>.tsv` (the
    header of `/usr/share/proved-port/make/mutants.sh` gives the form)
    and run `make verus-mutants-check`: every mutant must appear as a
    word in the theorem's `## Mutants` section. A port's own mutant
