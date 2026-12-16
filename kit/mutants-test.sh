@@ -41,7 +41,9 @@
 #     a PASS check that refuses the unmutated copy, run again before
 #     the KILL check that refused,
 #     a check that ignores TERM (it and its child are killed at the
-#     limit), a make check that a signal ends;
+#     limit), a make check that a signal ends (a KILL or a PASS check,
+#     and one ended so as it runs again to confirm a kill: BAD, did not
+#     finish, with no build hint);
 #   - a check that ends under its limit while date moves is no timeout,
 #     and the runner waits for no watcher, also one that has not made
 #     its session yet;
@@ -209,6 +211,13 @@ relink:
 	ln -sfn ../Makefile data/lnk
 selfkill:
 	! grep -q SELFKILL src/a.rs || kill -KILL $$PPID
+markkill:
+	if grep -q MARKKILL src/a.rs; then mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/mk"; exit 1; fi
+passkill:
+	test ! -e "$$CARGO_TARGET_DIR/mk" || kill -KILL $$PPID
+killafter:
+	if grep -q KILLAFTER src/a.rs; then mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/ka"; exit 1; fi
+	test ! -e "$$CARGO_TARGET_DIR/ka" || kill -KILL $$PPID
 swapdir:
 	test -f fixtures/input.txt
 	mv fixtures fixtures.gone && ln -s "$$SWAP_TO" fixtures
@@ -460,6 +469,12 @@ theorem STUBBORN sb1
 row STUBBORN sb1 src/a.rs '    1' '    1 // STUBBORN' 'test core'
 theorem SIGNAL sg1
 row SIGNAL sg1 src/a.rs 'fn one' 'fn one /* SELFKILL */' 'make selfkill'
+theorem SIGPASS spa1
+row SIGPASS spa1 src/a.rs 'fn one' 'fn one /* SELFKILL */' 'verus core a' 'make selfkill'
+theorem SIGREPLAY srp1
+row SIGREPLAY srp1 src/a.rs 'fn one' 'fn one /* MARKKILL */' 'make markkill' 'make passkill'
+theorem SIGAGAIN sag1
+row SIGAGAIN sag1 src/a.rs 'fn one' 'fn one /* KILLAFTER */' 'make killafter'
 mkdir fixtures
 printf 'input\n' > fixtures/input.txt
 theorem SWAP sw1 sw2
@@ -539,7 +554,15 @@ done
 unset MUTANTS_TIMEOUT
 # A make check that a signal ends (KILL, here sent to make by its
 # recipe) is no kill: make refuses in its kind's way by any other status.
-one SIGNAL 1 'BAD verus/mutants/SIGNAL.tsv:1 SIGNAL/sg1: make selfkill fails before it checks anything (the mutant does not build? the kind build counts that): error: mutants: a signal ended the check (status 137), not its limit'
+# The BAD line says that it did not finish, and gives no build hint: a
+# PASS check too, and one that a signal ends when it runs again on the
+# unmutated copy to confirm a kill (a PASS check, then the KILL check;
+# each reads the marker the KILL check left as it refused the mutant).
+sig='error: mutants: a signal ended the check (status 137), not its limit'
+one SIGNAL 1 "BAD verus/mutants/SIGNAL.tsv:1 SIGNAL/sg1: make selfkill did not finish: $sig"
+one SIGPASS 1 "BAD verus/mutants/SIGPASS.tsv:1 SIGPASS/spa1: make selfkill did not finish: $sig"
+one SIGREPLAY 1 "BAD verus/mutants/SIGREPLAY.tsv:1 SIGREPLAY/srp1: make markkill refused the mutant; run again before it on the unmutated copy, make passkill did not finish ($sig): the kill is not confirmed"
+one SIGAGAIN 1 "BAD verus/mutants/SIGAGAIN.tsv:1 SIGAGAIN/sag1: make killafter refused the mutant, then did not finish on the unmutated copy ($sig): the kill is not confirmed"
 # A check that replaces a tracked directory with a link out of the copy
 # (the control run's too): the link goes before anything is restored,
 # so nothing is written through it, and the next check sees the

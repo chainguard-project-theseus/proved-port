@@ -224,7 +224,8 @@ checks:
       several edits, escapes and the Nth of M occurrences, an
       equivalent mutant and its pass checks, a survivor, a timeout, a
       check that ignores TERM, one that ends under its limit while the
-      clock's second turns and one that another signal ends, stale and
+      clock's second turns and one that another signal ends (also as
+      it confirms a kill), stale and
       no-op edits, a check that
       does not reach the prover, a kill the unmutated copy does not
       confirm (also where the KILL check uses up a PASS check's state),

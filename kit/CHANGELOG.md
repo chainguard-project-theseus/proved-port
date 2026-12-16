@@ -76,7 +76,8 @@ where it reports drift.
   mutant runs each of its checks twice. A check is a
   timeout when it ends after its limit has passed, which a watcher
   process measures with `sleep`, and only then; a check that another
-  signal ends (the out-of-memory killer's) is no kill. It needs git and
+  signal ends (the out-of-memory killer's) is no kill and no failed
+  build: its `BAD` line says that it did not finish. It needs git and
   setsid. It prints `KILLED`, `SURVIVED`,
   `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
   mutant and outcome, and a summary naming the commit and tree, and

@@ -678,10 +678,11 @@ fi
 # --- checks -----------------------------------------------------------------
 # run DIR CHECK LOG: runs CHECK in DIR, its output to LOG, its stdin
 # /dev/null (a check that reads stdin would eat the loop's list). 0 it
-# passed, 1 it refused in its kind's way, 3 it failed otherwise (a
-# signal that was not the limit's ended it, say), 4 it timed out, 5 a
-# test check passed with no test run (cargo's filter matched none: no
-# test checked anything). The check runs in a session of its own
+# passed, 1 it refused in its kind's way, 3 it failed otherwise, 4 it
+# timed out, 5 a test check passed with no test run (cargo's filter
+# matched none: no test checked anything), 6 a signal that was not the
+# limit's ended it (the out-of-memory killer's, say), which is no
+# refusal of any kind and no sign that the tree does not build. The check runs in a session of its own
 # (setsid), so its process group is its process ID, and after it ends
 # whatever of the group is left gets KILL. With a limit (_tmo seconds),
 # a watcher in a session of its own sleeps that long, writes the marker
@@ -760,7 +761,7 @@ run() {
 	# in its log, where first finds it.
 	if [ "$_rc" -gt 128 ]; then
 		echo "error: mutants: a signal ended the check (status $_rc), not its limit" >> "$_log"
-		return 3
+		return 6
 	fi
 	# The kind's own line, at the start of a line: a compiler error that
 	# quotes it (compile_error!) is no kill.
@@ -1009,6 +1010,7 @@ worker() {
 						;;
 					3) out="BAD${tab}BAD $where $id/$mut: $p fails before it checks anything (the mutant does not build?): $(first "$_c/state/log" "$p")" ;;
 					4) out="TIMEOUT${tab}TIMEOUT $id/$mut by $p: no answer in $tmo s" ;;
+					6) out="BAD${tab}BAD $where $id/$mut: $p did not finish: $(first "$_c/state/log" "$p")" ;;
 					esac
 					[ -z "$out" ] || break
 				done < "$_c/state/passes"
@@ -1044,6 +1046,7 @@ worker() {
 								0) ;;
 								4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p gave no answer in $tmo s: the kill is not confirmed" ;;
 								5) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p ran no test: the kill is not confirmed" ;;
+								6) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p did not finish ($(first "$_c/state/log2" "$p")): the kill is not confirmed" ;;
 								*) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, but $p, run again before it, refuses the unmutated copy (state a check keeps outside the copy?): $(first "$_c/state/log2" "$p")" ;;
 								esac
 								[ -z "$out" ] || break
@@ -1059,6 +1062,7 @@ worker() {
 							0) out="KILLED${tab}KILLED $id/$mut by $kill: $_why" ;;
 							4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then gave no answer in $tmo s on the unmutated copy: the kill is not confirmed" ;;
 							5) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then ran no test on the unmutated copy: the kill is not confirmed" ;;
+							6) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then did not finish on the unmutated copy ($(first "$_c/state/log2" "$kill")): the kill is not confirmed" ;;
 							*) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): $(first "$_c/state/log2" "$kill")" ;;
 							esac
 						fi
@@ -1070,6 +1074,7 @@ worker() {
 						esac
 						;;
 					4) out="TIMEOUT${tab}TIMEOUT $id/$mut by $kill: no answer in $tmo s" ;;
+					6) out="BAD${tab}BAD $where $id/$mut: $kill did not finish: $(first "$_c/state/log" "$kill")" ;;
 					esac
 					;;
 				esac
