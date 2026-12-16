@@ -78,7 +78,11 @@ where it reports drift.
   timeout when it ends after its limit has passed, which a watcher
   process measures with `sleep`, and only then; a check that another
   signal ends (the out-of-memory killer's) is no kill and no failed
-  build: its `BAD` line says that it did not finish. It needs git and
+  build: its `BAD` line says that it did not finish. A kani check is a
+  timeout too when Kani says that CBMC timed out (its own
+  `--harness-timeout`), and did not finish when Kani says that CBMC ran
+  out of memory or failed: Kani prints `VERIFICATION:- FAILED` for
+  each, and none is a kill. It needs git and
   setsid. It prints `KILLED`, `SURVIVED`,
   `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
   mutant and outcome, and a summary naming the commit and tree, and

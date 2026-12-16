@@ -126,8 +126,11 @@
 # reads its stdin from /dev/null and runs in a session of its own
 # (setsid): at its limit, which a watcher's sleep measures, it gets TERM,
 # and KILL 5 seconds later. A check is a timeout when it ends after its
-# limit has passed, and only then; whatever it started and left running
-# is killed when it ends.
+# limit has passed, and only then, or, a kani check, when Kani says that
+# CBMC timed out (its own --harness-timeout); whatever it started and
+# left running is killed when it ends. A kani check whose CBMC ran out
+# of memory or failed, as Kani reports, did not finish, as one that
+# another signal ends.
 #
 # Each mutant prints one line:
 #
@@ -692,7 +695,8 @@ fi
 # check timed out when the marker is there as it ends, whatever its
 # status (a check that catches TERM chooses it): the watcher writes it
 # only once the limit has passed, so a check that ends before it, by
-# any clock, is no timeout. The watcher is killed then.
+# any clock, is no timeout. The watcher is killed then. A timeout sets
+# run_late to what the line says, "no answer in N s" or Kani's own.
 run() {
 	_d=$1 _log=$3
 	set -f
@@ -753,7 +757,10 @@ run() {
 	fi
 	rm -f "$tmp/pgid.$_p"
 	set +f
-	[ -z "$_late" ] || return 4
+	if [ -n "$_late" ]; then
+		run_late="no answer in $_tmo s"
+		return 4
+	fi
 	if [ "$_rc" -eq 0 ]; then
 		[ "$_kind" != test ] || grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$_log" || return 5
 		return 0
@@ -764,6 +771,23 @@ run() {
 	if [ "$_rc" -gt 128 ]; then
 		echo "error: mutants: a signal ended the check (status $_rc), not its limit" >> "$_log"
 		return 6
+	fi
+	# Kani prints VERIFICATION:- FAILED for ends that are no verdict on
+	# the harness (Kani 0.68.0's call_cbmc.rs, each line at the start of
+	# a line): its own harness timeout (--harness-timeout) ran out, a
+	# timeout like the runner's; CBMC ran out of memory or failed, which
+	# says no more than a signal would.
+	if [ "$_kind" = kani ]; then
+		if grep -q '^CBMC timed out\.' "$_log"; then
+			run_late="no answer within Kani's own harness timeout (CBMC timed out)"
+			return 4
+		fi
+		_cb=$(awk '/^CBMC (appears to have run out of memory|failed with status)/ { print; exit }' "$_log")
+		if [ -n "$_cb" ]; then
+			case $_cb in *memory*) _cb="CBMC ran out of memory" ;; esac
+			echo "error: mutants: $_cb, as Kani reports: no verdict" >> "$_log"
+			return 6
+		fi
 	fi
 	# The kind's own line, at the start of a line: a compiler error that
 	# quotes it (compile_error!) is no kill.
@@ -777,11 +801,14 @@ run() {
 	return 3
 }
 
-# first LOG CHECK: the line of LOG that says why: for a test or kani
-# check the first panic or failed check, unless cargo could not compile;
-# else the first error line with the file:line rustc puts under it.
+# first LOG CHECK: the line of LOG that says why: the runner's own
+# (`error: mutants:`, which run adds) when there is one; for a test or
+# kani check the first panic or failed check, unless cargo could not
+# compile; else the first error line with the file:line rustc puts under
+# it.
 first() {
 	awk -v kind="${2%% *}" '
+		m == "" && /^error: mutants: / { m = $0 }
 		/^error: could not compile/ { cc = 1 }
 		e == "" && /^error/ { e = $0; next }
 		e != "" && l == "" && /^ *--> / { l = $0; sub(/^ *--> /, "", l) }
@@ -789,6 +816,7 @@ first() {
 		END {
 			if (e != "") { s = e; if (l != "") s = s " (" l ")" }
 			if (k != "" && (e == "" || ((kind == "test" || kind == "kani") && !cc))) s = k
+			if (m != "") s = m
 			if (s == "") s = "(no error line)"
 			gsub(/[ \t]+/, " ", s)
 			print substr(s, 1, 240)
@@ -951,6 +979,8 @@ control() {
 			if [ "$round" -eq 2 ] && [ "$rc" -ne 0 ]; then
 				if [ "$rc" -eq 5 ]; then
 					why="runs no test"
+				elif [ "$rc" -eq 4 ]; then
+					why="gives $run_late"
 				else
 					why="fails: $(first "$tmp/control.log.$_j" "$ch")"
 				fi
@@ -960,6 +990,11 @@ control() {
 			fi
 			if [ "$rc" -eq 5 ]; then
 				echo "mutants: $ch runs no test on $_on (its filter matches none?)" >&2
+				exit 2
+			fi
+			if [ "$rc" -eq 4 ]; then
+				echo "mutants: $ch gives $run_late on $_on" >&2
+				tail -n 40 "$tmp/control.log.$_j" >&2
 				exit 2
 			fi
 			if [ "$rc" -ne 0 ]; then
@@ -1052,7 +1087,7 @@ worker() {
 						fi
 						;;
 					3) out="BAD${tab}BAD $where $id/$mut: $p fails before it checks anything (the mutant does not build?): $(first "$_c/state/log" "$p")" ;;
-					4) out="TIMEOUT${tab}TIMEOUT $id/$mut by $p: no answer in $tmo s" ;;
+					4) out="TIMEOUT${tab}TIMEOUT $id/$mut by $p: $run_late" ;;
 					6) out="BAD${tab}BAD $where $id/$mut: $p did not finish: $(first "$_c/state/log" "$p")" ;;
 					esac
 					[ -z "$out" ] || break
@@ -1087,7 +1122,7 @@ worker() {
 								_tmo=$tmo run "$_c/tree" "$p" "$_c/state/log2"
 								case $? in
 								0) ;;
-								4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p gave no answer in $tmo s: the kill is not confirmed" ;;
+								4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p gave $run_late: the kill is not confirmed" ;;
 								5) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p ran no test: the kill is not confirmed" ;;
 								6) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p did not finish ($(first "$_c/state/log2" "$p")): the kill is not confirmed" ;;
 								*) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, but $p, run again before it, refuses the unmutated copy (state a check keeps outside the copy?): $(first "$_c/state/log2" "$p")" ;;
@@ -1103,7 +1138,7 @@ worker() {
 							_tmo=$tmo run "$_c/tree" "$kill" "$_c/state/log2"
 							case $? in
 							0) out="KILLED${tab}KILLED $id/$mut by $kill: $_why" ;;
-							4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then gave no answer in $tmo s on the unmutated copy: the kill is not confirmed" ;;
+							4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then gave $run_late on the unmutated copy: the kill is not confirmed" ;;
 							5) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then ran no test on the unmutated copy: the kill is not confirmed" ;;
 							6) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then did not finish on the unmutated copy ($(first "$_c/state/log2" "$kill")): the kill is not confirmed" ;;
 							*) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): $(first "$_c/state/log2" "$kill")" ;;
@@ -1116,7 +1151,7 @@ worker() {
 						*) out="BAD${tab}BAD $where $id/$mut: $kill fails before it checks anything (the mutant does not build? the kind build counts that): $(first "$_c/state/log" "$kill")" ;;
 						esac
 						;;
-					4) out="TIMEOUT${tab}TIMEOUT $id/$mut by $kill: no answer in $tmo s" ;;
+					4) out="TIMEOUT${tab}TIMEOUT $id/$mut by $kill: $run_late" ;;
 					6) out="BAD${tab}BAD $where $id/$mut: $kill did not finish: $(first "$_c/state/log" "$kill")" ;;
 					esac
 					;;

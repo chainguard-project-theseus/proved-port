@@ -45,7 +45,9 @@
 #     a check that ignores TERM (it and its child are killed at the
 #     limit), a make check that a signal ends (a KILL or a PASS check,
 #     and one ended so as it runs again to confirm a kill: BAD, did not
-#     finish, with no build hint);
+#     finish, with no build hint), a kani check whose CBMC ran out of
+#     memory or failed (did not finish), one that runs out of Kani's own
+#     harness timeout (TIMEOUT; on the unmutated copy, exit 2);
 #   - a check that ends under its limit while date moves is no timeout,
 #     and the runner waits for no watcher, also one that has not made
 #     its session yet;
@@ -98,6 +100,19 @@ cat > "$tmp/make/kani.sh" <<'EOF'
 echo "kani.sh args=$* KANI_CRATES=$KANI_CRATES KANI_HARNESS=$KANI_HARNESS KANI_EXACT=${KANI_EXACT-} KANI_SHARD=${KANI_SHARD-} KANI_JOBS=${KANI_JOBS-}" >> "$STUB_LOG"
 if grep -rq NOBUILD src; then echo "error[E0425]: cannot find value"; exit 1; fi
 if grep -rq FAKE src; then echo "error: VERIFICATION:- FAILED"; exit 1; fi
+# Kani's own ends that are no verdict, as Kani 0.68.0 prints them.
+if grep -rq KANI_TIMEOUT src || [ "${STUB_KANI_END-}" = timeout ]; then
+	printf '\nCBMC failed\nVERIFICATION:- FAILED\nCBMC timed out. You may want to rerun your proof with a larger timeout or use stubbing to reduce the size of the code the verifier reasons about.\n'
+	exit 1
+fi
+if grep -rq KANI_OOM src; then
+	printf '\nCBMC failed\nVERIFICATION:- FAILED\nCBMC appears to have run out of memory. You may want to rerun your proof in an environment with additional memory or use stubbing to reduce the size of the code the verifier reasons about.\n'
+	exit 1
+fi
+if grep -rq KANI_CBMC6 src; then
+	printf '\nCBMC failed with status 6\nVERIFICATION:- FAILED\n'
+	exit 1
+fi
 if grep -rq BROKEN_KANI src; then
 	echo "Failed Checks: assertion failed: x == 1 File: \"src/a.rs\", line 2"
 	echo "VERIFICATION:- FAILED"
@@ -494,6 +509,11 @@ theorem TOGGLE tg1
 row TOGGLE tg1 src/a.rs 'fn one' 'fn one /* harmless */' 'make toggle'
 theorem STICKY sk1
 row STICKY sk1 src/a.rs 'fn one' 'fn one /* STICKY */' 'make sticky'
+theorem KTIME kt1
+row KTIME kt1 src/a.rs 'fn one' 'fn one /* KANI_TIMEOUT */' 'kani core check_one'
+theorem KOOM ko1 ko2
+row KOOM ko1 src/a.rs 'fn one' 'fn one /* KANI_OOM */' 'kani core check_one'
+row KOOM ko2 src/a.rs 'fn two' 'fn two /* KANI_CBMC6 */' 'kani core check_one'
 theorem JOBSTATE js1 js2
 row JOBSTATE js1 src/a.rs 'fn one' 'fn one /* harmless */' 'equivalent: a comment' 'make leave'
 row JOBSTATE js2 src/a.rs 'fn two' 'fn two /* harmless */' 'make needleft'
@@ -686,6 +706,20 @@ one TOGGLE 2 'control: make toggle passes' "mutants: make toggle $again"
 # A KILL check that refuses the mutant and leaves state outside the copy
 # that makes it refuse the unmutated copy too: no kill.
 one STICKY 1 'BAD verus/mutants/STICKY.tsv:1 STICKY/sk1: make sticky refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): (no error line)'
+# A kani check whose harness ran out of Kani's own time (its
+# --harness-timeout): Kani prints VERIFICATION:- FAILED, and it is a
+# timeout, not a kill; on the unmutated copy it stops the run.
+one KTIME 1 "TIMEOUT KTIME/kt1 by kani core check_one: no answer within Kani's own harness timeout (CBMC timed out)"
+set +e
+got=$(STUB_KANI_END=timeout sh "$mut" verus/mutants/KTIME.tsv 2>&1)
+rc=$?
+set -e
+[ "$rc" -eq 2 ] || fail "KTIME, control: got = exit $rc, want = 2: $got"
+printf '%s\n' "$got" | grep -qxF "mutants: kani core check_one gives no answer within Kani's own harness timeout (CBMC timed out) on the unmutated copy" ||
+	fail "KTIME, control: no line for Kani's timeout on the unmutated copy: $got"
+# CBMC out of memory, or failed: no verdict on the harness, no kill.
+one KOOM 1 'BAD verus/mutants/KOOM.tsv:1 KOOM/ko1: kani core check_one did not finish: error: mutants: CBMC ran out of memory, as Kani reports: no verdict' \
+	'BAD verus/mutants/KOOM.tsv:2 KOOM/ko2: kani core check_one did not finish: error: mutants: CBMC failed with status 6, as Kani reports: no verdict'
 # A KILL check that passes only once a PASS check of another mutant left
 # a file in CARGO_TARGET_DIR, and leaves it as it refuses: in one job it
 # passes after its control run there, so the comment survives; with two
