@@ -62,9 +62,10 @@ where it reports drift.
   session of its own (setsid) that is sent TERM at the limit and KILL
   5 seconds later, and whose processes are all killed when the check
   ends; after each control run and each check it puts the copy back as
-  the tree has it (symbolic links first, so that nothing is written
-  through a link a check made, then files and modes restored, files a
-  check created deleted) and compares it. A kill is confirmed on the
+  the tree has it (hard links a check made and symbolic links first,
+  so that nothing is written or deleted through a link a check made,
+  then files and modes restored, files a check created deleted) and
+  compares it. A kill is confirmed on the
   unmutated copy right after, as the mutant ran: its PASS checks again,
   in their order, then the same check. A check that refuses that copy
   too (state it or a PASS check keeps outside the copy, such as a shared

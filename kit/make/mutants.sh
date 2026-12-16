@@ -106,10 +106,13 @@
 # it or a PASS check keeps outside the copy (in CARGO_TARGET_DIR or
 # elsewhere), is no kill. So a KILLED mutant runs each of its checks
 # twice. After each run the copy is put back as it was:
-# first each link the unmutated tree lacks, or that points elsewhere,
-# goes, and what the tree has at its path comes back, so that nothing is
-# written through a link out of the copy (a directory a check replaced
-# with one); then a file the mutant or a check changed or deleted is
+# first each file with another name (a hard link a check made) goes, and
+# each link the unmutated tree lacks, or that points elsewhere, goes,
+# and what the tree has at its path comes back, so that nothing is
+# written or deleted through a link out of the copy (a directory a check
+# replaced with one, or a file; a path below a link that came back is
+# the link's target, not the copy's); then a file the mutant or a check
+# changed or deleted is
 # restored, one a check created is deleted, each file and directory has
 # its mode back, and the copy is then checked against the unmutated
 # tree (after each control run too). That reads the whole copy once for
@@ -793,14 +796,34 @@ others() {
 	}) | LC_ALL=C sort
 }
 
+# linked TREE PATH: whether a directory above PATH (./A/B) in TREE is a
+# link.
+linked() {
+	_up=$(dirname "$2")
+	while [ "$_up" != . ] && [ "$_up" != / ]; do
+		[ ! -L "$1/$_up" ] || return 0
+		_up=$(dirname "$_up")
+	done
+	return 1
+}
+
 # clean TREE STATE: puts TREE back as the unmutated tree has it, after a
-# mutant and its checks: a link that tree lacks or that points elsewhere
-# goes first, a path a check created goes, a file the mutant or a check
-# changed or deleted comes back from the pristine copy (with cat, so its
-# time is new and cargo builds it again), and TREE is then checked
-# against that copy.
+# mutant and its checks: a file with another name and a link that tree
+# lacks or that points elsewhere go first, a path a check created goes, a
+# file the mutant or a check changed or deleted comes back from the
+# pristine copy (with cat, so its time is new and cargo builds it again),
+# and TREE is then checked against that copy.
 clean() {
 	_t=$1 _st=$2
+	# A file with more than one name is a hard link a check made, maybe
+	# to a file out of TREE (the copies have none: tar writes each file
+	# alone): it goes before anything is written, so that neither a
+	# restore below nor the next mutant writes through it, and the
+	# unmutated tree's file comes back below.
+	(cd "$_t" && find . -type f -links +1) > "$_st/hard" || return 1
+	while IFS= read -r _p; do
+		rm -f "${_t:?}/$_p" || return 1
+	done < "$_st/hard"
 	others "$_t" > "$_st/others" || return 1
 	# The links first, before anything is written: a link the unmutated
 	# tree lacks, or one that points elsewhere, goes, and what that tree
@@ -808,11 +831,14 @@ clean() {
 	# its files), so that no write below goes through a link out of
 	# TREE. Parents sort before their paths (US sorts before /), so a
 	# directory comes back before a link in it; one whose parent is gone
-	# comes back with it, below.
+	# comes back with it, below. A path below a link that came back is
+	# left alone: it is the link's target, which may be out of TREE, and
+	# not a path of TREE.
 	grep '^l ' "$_st/others" > "$_st/links"
 	LC_ALL=C comm -3 "$tmp/pristine.links" "$_st/links" | sed "s/^$tab//" | cut -c 3- | cut -d "$us" -f 1 | awk '!seen[$0]++' > "$_st/relink"
 	if [ -s "$_st/relink" ]; then
 		while IFS= read -r _p; do
+			! linked "$_t" "$_p" || continue
 			rm -rf "${_t:?}/$_p" || return 1
 			[ -d "$_t/$(dirname "$_p")" ] || continue
 			if [ -e "$tmp/pristine/$_p" ] || [ -L "$tmp/pristine/$_p" ]; then

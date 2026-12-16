@@ -40,7 +40,10 @@
 #     limit), a make check that a signal ends;
 #   - a check that ends under its limit while date moves is no timeout;
 #     a check that replaces a tracked directory with a link out of the
-#     copy has nothing written through the link;
+#     copy has nothing written through the link, one that replaces a
+#     tracked link out with a directory has nothing deleted below the
+#     link's target, and one that replaces tracked files with hard links
+#     out has nothing written through them;
 #   - an equivalent mutant with no PASS runs its list's KILL checks; a
 #     verus check with no MODULE verifies the whole crate;
 #   - FILE#N/M replaces the Nth occurrence; a file with no final newline
@@ -209,6 +212,14 @@ consume:
 	if [ -e "$$CARGO_TARGET_DIR/pending" ]; then mv "$$CARGO_TARGET_DIR/pending" "$$CARGO_TARGET_DIR/consumed"; exit 1; fi
 markfail:
 	if grep -q MARKFAIL src/a.rs; then mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/prepared"; exit 1; fi
+nestswap:
+	test -f nest/cache
+	mv nest nest.gone && mkdir nest && ln -s ../Makefile nest/cache
+hardlink:
+	[ "$$(cat data/h.txt)" = h ]
+	cmp -s "$$HARD_SAME" "$$HARD_ORIG"
+	ln -f "$$HARD_TO" data/h.txt
+	ln -f "$$HARD_SAME" src/a.rs
 EOF
 theorem() { # ID MUTANT...: a theorem file whose Mutants section names them
 	f=verus/theorems/$1.md
@@ -445,6 +456,16 @@ theorem CONSUME cs1
 row CONSUME cs1 src/a.rs 'fn one' 'fn one /* harmless */' 'make consume' 'make pend'
 theorem MARKFAIL mf1
 row MARKFAIL mf1 src/a.rs 'fn one' 'fn one /* MARKFAIL */' 'make markfail' 'make unprepared-target'
+mkdir "$tmp/nestout"
+printf 'keep\n' > "$tmp/nestout/cache"
+ln -s "$tmp/nestout" nest
+theorem NEST ne1 ne2
+row NEST ne1 src/a.rs 'fn one' 'fn one /* harmless */' 'make nestswap'
+row NEST ne2 src/a.rs 'fn two' 'fn two /* harmless */' 'make nestswap'
+printf 'h\n' > data/h.txt
+theorem HARD hl1 hl2
+row HARD hl1 src/a.rs 'fn one' 'fn one /* harmless */' 'make hardlink'
+row HARD hl2 src/a.rs 'fn two' 'fn two /* harmless */' 'make hardlink'
 commit two
 head=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
@@ -498,6 +519,24 @@ one SWAP 1 'SURVIVED SWAP/sw1 by make swapdir: it passed' 'SURVIVED SWAP/sw2 by 
 unset SWAP_TO
 [ -z "$(ls -A "$tmp/swapto")" ] || fail "SWAP: the runner wrote through the link: $(ls -A "$tmp/swapto")"
 [ "$(stat -c %a "$tmp/swapto")" = 700 ] || fail "SWAP: the runner changed the mode of the link's target: $(stat -c %a "$tmp/swapto")"
+# A check that replaces a tracked link out of the copy with a directory
+# that holds a link of a name the link's target holds too: the link
+# comes back, and nothing below it is deleted, since that is the
+# target's.
+one NEST 1 'SURVIVED NEST/ne1 by make nestswap: it passed' 'SURVIVED NEST/ne2 by make nestswap: it passed'
+[ "$(cat "$tmp/nestout/cache" 2> /dev/null)" = keep ] || fail "NEST: the runner deleted or changed a file below the link's target"
+# A check that replaces tracked files with hard links to files out of
+# the copy, one of them the same text: the links go before anything is
+# restored, so neither the restore nor the next mutant writes through
+# them.
+printf 'outside\n' > "$tmp/hardto"
+cp src/a.rs "$tmp/hardsame"
+cp src/a.rs "$tmp/hardorig"
+export HARD_TO="$tmp/hardto" HARD_SAME="$tmp/hardsame" HARD_ORIG="$tmp/hardorig"
+one HARD 1 'SURVIVED HARD/hl1 by make hardlink: it passed' 'SURVIVED HARD/hl2 by make hardlink: it passed'
+unset HARD_TO HARD_SAME HARD_ORIG
+[ "$(cat "$tmp/hardto")" = outside ] || fail "HARD: the runner wrote through a hard link: $(cat "$tmp/hardto")"
+cmp -s "$tmp/hardsame" "$tmp/hardorig" || fail "HARD: the runner wrote a mutant through a hard link"
 one STALE 1 'BAD verus/mutants/STALE.tsv:1 STALE/st1: (verus/mutants/STALE.tsv:1) FROM occurs 0 times in src/a.rs, want once: not there' \
 	'BAD verus/mutants/STALE.tsv:2 STALE/st2: (verus/mutants/STALE.tsv:2) FROM occurs 2 times in src/a.rs, want once: 2;' \
 	'BAD verus/mutants/STALE.tsv:3 STALE/st3: (verus/mutants/STALE.tsv:3) FROM occurs 2 times in src/a.rs, want 3: 2;' \

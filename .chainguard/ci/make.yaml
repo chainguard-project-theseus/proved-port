@@ -229,7 +229,9 @@ checks:
       does not reach the prover, a kill the unmutated copy does not
       confirm (also where the KILL check uses up a PASS check's state),
       symbolic links (a directory a check replaces with a link
-      out of the copy among them) and untracked files, malformed lines, a
+      out of the copy, and a link out that it replaces with a
+      directory, among them), hard links a check makes to files out of
+      the copy, and untracked files, malformed lines, a
       mutant its theorem does not name, a failing control run, --check,
       --changed and renames, jobs, shards and usage, with BusyBox's
       tools.
