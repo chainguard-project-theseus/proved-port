@@ -43,7 +43,14 @@
 #                                  HARNESS is the full name that
 #                                  `kani.sh --list` prints, and that
 #                                  harness alone runs (Kani's --exact),
-#                                  not every one whose name holds it
+#                                  not every one whose name holds it,
+#                                  and Kani's output says that it
+#                                  checked HARNESS (a `Checking harness
+#                                  HARNESS...` line) and no other
+#                                  harness, else the check is BAD (a
+#                                  filter in a Cargo.toml's kani flags
+#                                  adds one; KANI_ARGS with --quiet or
+#                                  --log-file prints no such line)
 #             test CRATE [FILTER]  `cargo test -p CRATE -- FILTER` prints
 #                                  a line that begins `test result:
 #                                  FAILED`, and no `error: could not
@@ -145,7 +152,8 @@
 # check, a PASS that names none, a check that fails in a way its kind
 # does not count (a verus, kani or test check that does not reach the
 # prover or the tests: the mutant does not build; a test check that
-# runs no test), an equivalent mutant with nothing to pass, a PASS check that
+# runs no test; a kani check whose output does not say that it checked
+# its harness alone), an equivalent mutant with nothing to pass, a PASS check that
 # refuses it (for an equivalent mutant with no PASS, a KILL check of its
 # list), a KILL check that refuses the unmutated copy too, right after
 # it refused the mutant, or gives no answer there, or a MUTANT its
@@ -687,7 +695,10 @@ fi
 # timed out, 5 a test check passed with no test run (cargo's filter
 # matched none: no test checked anything), 6 a signal that was not the
 # limit's ended it (the out-of-memory killer's, say), which is no
-# refusal of any kind and no sign that the tree does not build. The check runs in a session of its own
+# refusal of any kind and no sign that the tree does not build, 7 a
+# kani check's answer is not its harness's alone: Kani checked another
+# harness too, or printed no line that it checked that one (run_err
+# says which). The check runs in a session of its own
 # (setsid), so its process group is its process ID, and after it ends
 # whatever of the group is left gets KILL. With a limit (_tmo seconds),
 # a watcher in a session of its own sleeps that long, writes the marker
@@ -760,6 +771,27 @@ run() {
 	if [ -n "$_late" ]; then
 		run_late="no answer in $_tmo s"
 		return 4
+	fi
+	# A kani check answers for its harness only when Kani says that it
+	# checked that harness and no other: a `Checking harness NAME...`
+	# line for each (Kani 0.68.0's harness_runner.rs, at the start of a
+	# line or after `Thread N: `; `Autoharness: Checking function ...`
+	# for a harness Kani made). A filter in a Cargo.toml's kani flags
+	# (`harness = "..."`), which Kani puts before the command line's,
+	# adds another harness that kani.sh cannot see, and its failure would
+	# read as a kill; --quiet or --log-file in KANI_ARGS print no such
+	# line, and a pass would then say nothing of the harness.
+	if [ "$_kind" = kani ] && [ "$_rc" -le 128 ]; then
+		_oth=$(awk -v h="Checking harness $2..." '{ sub(/^Thread [0-9]+: /, "") } /^(Autoharness: )?Checking / && $0 != h { print; exit }' "$_log")
+		if [ -n "$_oth" ]; then
+			run_err="checked another harness too, \`$_oth\` (a filter in a Cargo.toml's kani flags?), so its answer is not $2's alone"
+			return 7
+		fi
+		if ! awk -v h="Checking harness $2..." '{ sub(/^Thread [0-9]+: /, "") } $0 == h { f = 1 } END { exit !f }' "$_log" &&
+			{ [ "$_rc" -eq 0 ] || grep -q '^VERIFICATION:- FAILED' "$_log"; }; then
+			run_err="printed no \`Checking harness $2...\` line (--quiet or --log-file in KANI_ARGS?), so nothing says that it checked $2"
+			return 7
+		fi
 	fi
 	if [ "$_rc" -eq 0 ]; then
 		[ "$_kind" != test ] || grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$_log" || return 5
@@ -981,6 +1013,8 @@ control() {
 					why="runs no test"
 				elif [ "$rc" -eq 4 ]; then
 					why="gives $run_late"
+				elif [ "$rc" -eq 7 ]; then
+					why=$run_err
 				else
 					why="fails: $(first "$tmp/control.log.$_j" "$ch")"
 				fi
@@ -994,6 +1028,11 @@ control() {
 			fi
 			if [ "$rc" -eq 4 ]; then
 				echo "mutants: $ch gives $run_late on $_on" >&2
+				tail -n 40 "$tmp/control.log.$_j" >&2
+				exit 2
+			fi
+			if [ "$rc" -eq 7 ]; then
+				echo "mutants: $ch, on $_on, $run_err" >&2
 				tail -n 40 "$tmp/control.log.$_j" >&2
 				exit 2
 			fi
@@ -1089,6 +1128,7 @@ worker() {
 					3) out="BAD${tab}BAD $where $id/$mut: $p fails before it checks anything (the mutant does not build?): $(first "$_c/state/log" "$p")" ;;
 					4) out="TIMEOUT${tab}TIMEOUT $id/$mut by $p: $run_late" ;;
 					6) out="BAD${tab}BAD $where $id/$mut: $p did not finish: $(first "$_c/state/log" "$p")" ;;
+					7) out="BAD${tab}BAD $where $id/$mut: $p $run_err" ;;
 					esac
 					[ -z "$out" ] || break
 				done < "$_c/state/passes"
@@ -1125,6 +1165,7 @@ worker() {
 								4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p gave $run_late: the kill is not confirmed" ;;
 								5) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p ran no test: the kill is not confirmed" ;;
 								6) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p did not finish ($(first "$_c/state/log2" "$p")): the kill is not confirmed" ;;
+								7) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant; run again before it on the unmutated copy, $p $run_err: the kill is not confirmed" ;;
 								*) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, but $p, run again before it, refuses the unmutated copy (state a check keeps outside the copy?): $(first "$_c/state/log2" "$p")" ;;
 								esac
 								[ -z "$out" ] || break
@@ -1141,6 +1182,7 @@ worker() {
 							4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then gave $run_late on the unmutated copy: the kill is not confirmed" ;;
 							5) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then ran no test on the unmutated copy: the kill is not confirmed" ;;
 							6) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then did not finish on the unmutated copy ($(first "$_c/state/log2" "$kill")): the kill is not confirmed" ;;
+							7) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then, on the unmutated copy, $run_err: the kill is not confirmed" ;;
 							*) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, and refuses the unmutated copy too, run again as the mutant ran (state it keeps outside the copy?): $(first "$_c/state/log2" "$kill")" ;;
 							esac
 						fi
@@ -1153,6 +1195,7 @@ worker() {
 						;;
 					4) out="TIMEOUT${tab}TIMEOUT $id/$mut by $kill: $run_late" ;;
 					6) out="BAD${tab}BAD $where $id/$mut: $kill did not finish: $(first "$_c/state/log" "$kill")" ;;
+					7) out="BAD${tab}BAD $where $id/$mut: $kill $run_err" ;;
 					esac
 					;;
 				esac
