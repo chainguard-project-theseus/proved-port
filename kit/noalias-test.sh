@@ -41,13 +41,19 @@
 #     in the caller's flags (RUSTFLAGS, as -C or --codegen,
 #     CARGO_ENCODED_RUSTFLAGS, build.rustflags, an @FILE) is refused, as
 #     is an @FILE the wrapper cannot read; the caller's
-#     RUSTC_WORKSPACE_WRAPPER still runs, a relative one from the
-#     directory cargo starts in; with RUSTC_WORKSPACE_WRAPPER unset, a
-#     cargo configuration that could set build.rustc-workspace-wrapper (a
-#     .cargo/config.toml or .cargo/config here or in a parent of its
-#     physical path, or CARGO_HOME's, whatever it holds: the key bare,
-#     quoted, with an escape, after a `#` in a string, an include key;
-#     CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is refused;
+#     RUSTC_WORKSPACE_WRAPPER still runs, a relative one (a / or only a
+#     backslash) from the directory cargo starts in, a bare name from
+#     PATH; with RUSTC_WORKSPACE_WRAPPER unset, a cargo configuration
+#     that could set build.rustc-workspace-wrapper (a .cargo/config.toml
+#     or .cargo/config here or in a parent of its physical path, or
+#     CARGO_HOME's, with `..` dropped by name and a relative one from the
+#     directory cargo starts in, or HOME/.cargo's, whatever it holds: the
+#     key bare, quoted, with an escape, after a `#` in a string, an
+#     include key; CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is
+#     refused, as is a run with neither CARGO_HOME nor HOME set (cargo
+#     then reads the password database's home directory). CARGO_HOME is
+#     an empty directory of the test's, so the host's own cargo
+#     configuration does not reach the cases;
 #   - a rerun in the same target directory builds the library again and
 #     gives the same verdict;
 #   - NOALIAS_CARGO_FLAGS reach cargo: from the fixture's parent, with
@@ -64,7 +70,10 @@
 # Run it from the repository root. It needs cargo and no network.
 set -eu
 
-tmp=$(mktemp -d)
+# The physical path: noalias.sh walks up from it and names it in its
+# refusals, so a TMPDIR through a symlink must not change the paths the
+# cases expect.
+tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
 script=$(pwd)/kit/make/noalias.sh
 [ -f "$script" ] || { echo "FAIL: run it from the repository root (no kit/make/noalias.sh)" >&2; exit 1; }
@@ -75,6 +84,23 @@ fail() {
   echo "FAIL: $*" >&2
   exit 1
 }
+
+# With RUSTC_WORKSPACE_WRAPPER unset, noalias.sh refuses any cargo
+# configuration file in CARGO_HOME or above the fixture, so the host's
+# own (a ~/.cargo/config.toml for sccache or a mirror) must not reach
+# the cases: CARGO_HOME is an empty directory of the test's (the fixture
+# has no dependencies), and a configuration file above $tmp stops the
+# test here, naming it, rather than fail the cases on correct code.
+export CARGO_HOME="$tmp/cargo-home"
+mkdir "$CARGO_HOME"
+_d=$(dirname "$tmp")
+while :; do
+  for _c in "$_d/.cargo/config.toml" "$_d/.cargo/config"; do
+    [ ! -e "$_c" ] || fail "a cargo configuration file above the test's directory ($_c), which noalias.sh would refuse in every case: run it with TMPDIR elsewhere"
+  done
+  [ "$_d" != / ] || break
+  _d=$(dirname "$_d")
+done
 
 fx=$tmp/fixture
 mkdir -p "$fx/src"
@@ -555,6 +581,49 @@ rm "$fx/ww-rel" "$tmp/ww-rel" "$tmp/ww-decoy.log"
 rm -rf "$tmp/ww-rel-target"
 echo "ok a relative RUSTC_WORKSPACE_WRAPPER is taken from the directory cargo starts in"
 
+# A RUSTC_WORKSPACE_WRAPPER with no / is a program cargo looks up in
+# PATH, and stays one: ww-path in $tmp/ww-bin on PATH runs, not the
+# ww-path in the directory cargo starts in (the fixture), which logs to
+# ww-decoy.log.
+mkdir -p "$tmp/ww-bin"
+cp "$tmp/ww" "$tmp/ww-bin/ww-path"
+cat > "$fx/ww-path" <<EOF2
+#!/bin/sh
+echo "\$CARGO_PKG_NAME" >> "$tmp/ww-decoy.log"
+exec "\$@"
+EOF2
+chmod +x "$fx/ww-path"
+: > "$tmp/ww.log"
+: > "$tmp/ww-decoy.log"
+run ww-bare 1 PATH="$tmp/ww-bin:$PATH" NOALIAS_TARGET_DIR="$tmp/ww-rel-target" RUSTC_WORKSPACE_WRAPPER=ww-path
+has ww-bare "$flagged"
+grep -qx noalias-fx "$tmp/ww.log" || { cat "$tmp/ww-bare" >&2; fail "ww-bare: the wrapper on PATH did not run"; }
+[ ! -s "$tmp/ww-decoy.log" ] || fail "ww-bare: the ww-path in the directory cargo starts in ran in place of the one on PATH"
+rm -r "$fx/ww-path" "$tmp/ww-bin" "$tmp/ww-rel-target"
+echo "ok a RUSTC_WORKSPACE_WRAPPER with no / is looked up in PATH"
+
+# One whose only separator is a backslash is a path from the directory
+# cargo starts in too, as cargo takes it: from the fixture's parent,
+# with --manifest-path, ww\bs is $tmp/ww\bs, which runs, not the
+# fixture's ww\bs. No ww\bs is on PATH.
+cp "$tmp/ww" "$tmp/ww\\bs"
+cat > "$fx/ww\\bs" <<EOF2
+#!/bin/sh
+echo "\$CARGO_PKG_NAME" >> "$tmp/ww-decoy.log"
+exec "\$@"
+EOF2
+chmod +x "$fx/ww\\bs"
+: > "$tmp/ww.log"
+: > "$tmp/ww-decoy.log"
+run ww-backslash 1 RUN_DIR="$tmp" NOALIAS_TARGET_DIR="$tmp/ww-rel-target" \
+  NOALIAS_CARGO_FLAGS='--manifest-path fixture/Cargo.toml' RUSTC_WORKSPACE_WRAPPER='ww\bs'
+has ww-backslash "$flagged"
+grep -qx noalias-fx "$tmp/ww.log" || { cat "$tmp/ww-backslash" >&2; fail "ww-backslash: the wrapper in the directory cargo starts in did not run"; }
+[ ! -s "$tmp/ww-decoy.log" ] || fail "ww-backslash: the workspace root's ww\\bs ran in place of the caller's"
+rm "$fx/ww\\bs" "$tmp/ww\\bs" "$tmp/ww-decoy.log"
+rm -rf "$tmp/ww-rel-target"
+echo "ok a RUSTC_WORKSPACE_WRAPPER whose only separator is a backslash is taken from the directory cargo starts in"
+
 # A workspace wrapper the cargo configuration may set
 # (build.rustc-workspace-wrapper) would be replaced by noalias.sh's own,
 # and noalias.sh does not parse cargo's configuration, so with
@@ -647,7 +716,32 @@ cp "$tmp/ww.toml" "$tmp/ch/config.toml"
 refused ww-config-home "$tmp/ch/config.toml" CARGO_HOME="$tmp/ch"
 mv "$tmp/ch/config.toml" "$tmp/ch/config"
 refused ww-config-home-legacy "$tmp/ch/config" CARGO_HOME="$tmp/ch"
+mv "$tmp/ch/config" "$tmp/ch/config.toml"
+# Cargo drops CARGO_HOME's `..` by name, without resolving it, and takes
+# a relative one from the directory it starts in: $tmp/missing/../ch is
+# $tmp/ch though $tmp/missing does not exist, and ../ch from the fixture
+# is $tmp/ch.
+refused ww-config-home-dotdot "$tmp/ch/config.toml" CARGO_HOME="$tmp/missing/../ch"
+refused ww-config-home-relative "$tmp/ch/config.toml" CARGO_HOME=../ch
 rm -r "$tmp/ch"
+# HOME/.cargo when CARGO_HOME is unset.
+mkdir -p "$tmp/ww-home/.cargo"
+: > "$tmp/ww-home/.cargo/config.toml"
+refused ww-config-home-home "$tmp/ww-home/.cargo/config.toml" env -u CARGO_HOME HOME="$tmp/ww-home"
+rm -r "$tmp/ww-home"
+# With neither CARGO_HOME nor HOME set (or both empty), cargo reads the
+# account's home directory from the password database, which noalias.sh
+# does not look up, so the run is refused, before any build.
+for _c in "nohome:env -u HOME -u CARGO_HOME" "emptyhome:HOME= CARGO_HOME="; do
+  _n=ww-config-${_c%%:*}
+  : > "$tmp/ww.log"
+  rm -rf "$tmp/ww-target"
+  # shellcheck disable=SC2086 # the settings are a word list
+  run "$_n" 2 ${_c#*:} NOALIAS_TARGET_DIR="$tmp/ww-target"
+  grep -qF "noalias.sh: neither CARGO_HOME nor HOME is set (or both are empty), so cargo reads its home configuration from the account's home directory" "$tmp/$_n" \
+    || { cat "$tmp/$_n" >&2; fail "$_n: no refusal naming the unset CARGO_HOME and HOME"; }
+  [ ! -d "$tmp/ww-target" ] && [ ! -s "$tmp/ww.log" ] || fail "$_n: a build ran despite the refusal"
+done
 # CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER, and a --config of any kind.
 refused ww-config-var CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="$tmp/ww"
 refused ww-config-flag "a --config in the cargo flags of build default" \
@@ -664,7 +758,7 @@ refused ww-config-file "a --config in the cargo flags of build default" NOALIAS_
 cp "$tmp/ww.toml" "$fx/ww-rel.toml"
 refused ww-config-file-eq "a --config in the cargo flags of build b" NOALIAS_BUILDS=b NOALIAS_FLAGS_b="--config=ww-rel.toml"
 rm "$fx/ww-rel.toml"
-echo "ok with RUSTC_WORKSPACE_WRAPPER unset, a cargo configuration that could set a workspace wrapper (a configuration file here or a parent, also of the physical path through a symlink, or in CARGO_HOME, either file name, whatever it holds; CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is refused, and the wrapper runs from RUSTC_WORKSPACE_WRAPPER (none when it is empty)"
+echo "ok with RUSTC_WORKSPACE_WRAPPER unset, a cargo configuration that could set a workspace wrapper (a configuration file here or a parent, also of the physical path through a symlink, or in CARGO_HOME (its .. dropped by name, a relative one from the directory cargo starts in) or HOME/.cargo, either file name, whatever it holds; neither CARGO_HOME nor HOME set; CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER; any --config) is refused, and the wrapper runs from RUSTC_WORKSPACE_WRAPPER (none when it is empty)"
 
 # An rlib alone: cargo names the IR noalias_fx-HASH.ll.
 lib no

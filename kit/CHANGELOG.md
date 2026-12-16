@@ -79,10 +79,14 @@ where it reports drift.
   `RUSTC_WORKSPACE_WRAPPER` unset a run is refused before any build
   whenever that configuration could set it: a `.cargo/config.toml` or
   `.cargo/config` exists in the port or a parent of its physical
-  directory, as cargo walks them, or in `CARGO_HOME`, whatever it holds;
-  `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set; or
+  directory, as cargo walks them, or in `CARGO_HOME` (`HOME/.cargo`
+  when it is unset; a relative one taken from the directory cargo
+  starts in and its `..` dropped by name, as cargo takes it), whatever
+  it holds; neither `CARGO_HOME` nor `HOME` is set (cargo then reads
+  the home directory from the password database, which noalias.sh does
+  not look up); `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set; or
   `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>` has a `--config`. No
-  port this repository holds has any of these.
+  port this repository holds has any of these in its own tree.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
   and later pass every rustc themselves,
   `--force-warn=unused_crate_dependencies` (which leaves unsafe_code's
@@ -103,12 +107,17 @@ where it reports drift.
    template's proofs step does.
 3. Nothing to change for the counter's lockfile moves.
 4. A port on rust-1.99 or older changes nothing for `make noalias` and
-   `make lint-unsafe`, unless it has a cargo configuration file (or
-   `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>` hold a `--config`):
-   `make noalias` then refuses to run, and the port sets
-   `RUSTC_WORKSPACE_WRAPPER` in the environment of `make noalias`
-   instead, to that wrapper or empty for none (noalias.sh runs it inside
-   its own wrapper).
+   `make lint-unsafe`, unless cargo would read a configuration file for
+   it: the port's own `.cargo/config.toml` (the template keeps one), one
+   in a parent directory, or one in `CARGO_HOME` (by default
+   `~/.cargo/config.toml`, which many developers have), or
+   `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set, or `NOALIAS_CARGO_FLAGS`
+   or `NOALIAS_FLAGS_<NAME>` hold a `--config`, or neither `CARGO_HOME`
+   nor `HOME` is set. `make noalias` then refuses to run, so most ports
+   set `RUSTC_WORKSPACE_WRAPPER` in the environment of `make noalias`,
+   to the configured wrapper or empty for none (noalias.sh runs it
+   inside its own wrapper). For none, the port's Makefile has
+   `noalias: export RUSTC_WORKSPACE_WRAPPER :=`.
    A port moving to rust-1.100 or later moves its pin to 0.4.14 first,
    or in the same change as its rust stream, as 0.3.1's note 1 lists
    (`PROVED_PORT_VERSION` and every `theseus-proved-port~` pin), once
