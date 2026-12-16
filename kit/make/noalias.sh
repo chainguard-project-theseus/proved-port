@@ -28,7 +28,9 @@
 # test shows LTO's effect; the setting stays, as challoc has it, for a
 # rustc whose IR is not. Before LLVM passes matters: they add
 # `readonly` to a `&mut self` that only reads, which the scan would then
-# list as a `&self` (noalias-test shows it). The IR is
+# list as a `&self` (noalias-test shows it). Incremental compilation is
+# off (`CARGO_INCREMENTAL=0`), so the build writes every codegen unit's
+# IR afresh rather than link it from its cache. The IR is
 # NOALIAS_CRATE[-HASH].ll (no hash for a cdylib or dylib), or one
 # NOALIAS_CRATE[-HASH].*.rcgu.ll file for each codegen unit when the
 # release profile has more than one, in release/deps, or in
@@ -455,24 +457,34 @@ for b in $builds; do
   # or CARGO_PROFILE_RELEASE_OPT_LEVEL) no &mut self would be noalias,
   # and the run would pass on IR that shows nothing.
   # Only IR this build wrote is scanned: files newer than a stamp made
-  # just before it. The cleanup above skips an out directory with no
-  # lib-CRATE fingerprint (as a build interrupted after rustc wrote its
-  # IR leaves it), and cargo then builds the library there again, so an
-  # earlier CRATE.ll there would otherwise outrank this build's
-  # .rcgu.ll files. test -nt (busybox's, as find -newer) compares whole
-  # seconds, so the build starts a second after the stamp: a file
-  # written before the stamp is never newer than it, one written by the
-  # build always is.
+  # just before it and not newer than one made just after it. The
+  # cleanup above skips an out directory with no lib-CRATE fingerprint
+  # (as a build interrupted after rustc wrote its IR leaves it), and
+  # cargo then builds the library there again, so an earlier CRATE.ll
+  # there would otherwise outrank this build's .rcgu.ll files; the
+  # second stamp keeps out such a file dated after the build (a build
+  # directory restored from a cache, or copied from a machine whose
+  # clock runs ahead). test -nt (busybox's, as find -newer) compares
+  # whole seconds, so the build starts a second after the first stamp: a
+  # file written before it is never newer than it, one written by the
+  # build always is, and none written by the build is newer than the
+  # second.
+  # CARGO_INCREMENTAL=0 outranks a profile's incremental (or the
+  # caller's CARGO_INCREMENTAL): with incremental compilation, rustc
+  # hard-links a reused codegen unit's .rcgu.ll from its incremental
+  # cache, which keeps the cache's older time, so a rerun would find no
+  # IR, or only the recompiled units', newer than the first stamp.
   : >"$work/stamp"
   sleep 1
   # shellcheck disable=SC2086 # the flags are word lists
-  CARGO_PROFILE_RELEASE_LTO=false CARGO_TARGET_DIR=$target cargo rustc --release --locked --lib -q ${NOALIAS_CARGO_FLAGS-} $flags -- --emit=llvm-ir -C no-prepopulate-passes -C opt-level=3
+  CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_TARGET_DIR=$target cargo rustc --release --locked --lib -q ${NOALIAS_CARGO_FLAGS-} $flags -- --emit=llvm-ir -C no-prepopulate-passes -C opt-level=3
+  : >"$work/built"
   # The IR, for each target the build names (release, or
   # TRIPLE/release), in its deps directory or its library's out
   # directories: CRATE[-HASH].ll, or with several codegen units one
   # CRATE[-HASH].*.rcgu.ll each, chosen for each target on its own,
   # since two targets may differ in codegen units. Only this build's are
-  # taken (newer than the stamp).
+  # taken (newer than the first stamp, not newer than the second).
   # Each target is scanned on its own and must pass on its own: its own
   # &mut self witness, its own noundef, since targets may differ in
   # rustflags and cfg. One line of $work/targets per target with IR: its
@@ -484,7 +496,7 @@ for b in $builds; do
     for deps in "$rel/deps" "$rel/build"/*/*/out; do
       libdir "$deps" || continue
       for f in "$deps/$crate".ll "$deps/$crate"-*.ll "$deps/$crate".*.rcgu.ll; do
-        [ -s "$f" ] && [ "$f" -nt "$work/stamp" ] || continue
+        [ -s "$f" ] && [ "$f" -nt "$work/stamp" ] && [ ! "$f" -nt "$work/built" ] || continue
         case ${f##*/} in
           *.rcgu.ll) units=$units${units:+ }$f ;;
           *) whole=$whole${whole:+ }$f ;;

@@ -28,7 +28,10 @@
 #     the same target directory is not scanned;
 #   - an earlier build's clean whole-crate .ll left in the library's out
 #     directory with its fingerprint gone is not scanned either: with
-#     several codegen units and the type Unpin, the run fails;
+#     several codegen units and the type Unpin, the run fails, also when
+#     that .ll is dated a minute after the build;
+#   - with incremental compilation on in the release profile and several
+#     codegen units, a rerun gives the same verdict;
 #   - a rerun in the same target directory builds the library again and
 #     gives the same verdict;
 #   - NOALIAS_CARGO_FLAGS reach cargo: from the fixture's parent, with
@@ -330,6 +333,36 @@ lib no
 run gap 1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/gap-target"
 has gap "$flagged"
 echo "ok an earlier build's IR in an out directory with no fingerprint is not scanned"
+
+# The same with that clean noalias_fx.ll dated a minute ahead (a build
+# directory restored from a cache, or copied from a machine whose clock
+# runs ahead): it is newer than the stamp made before the build, but
+# also newer than the one made after it, so it is not scanned either.
+_out=
+for _fp in "$tmp/gap-target/noalias-default/release/build/noalias-fx"/*/fingerprint/lib-noalias_fx; do
+  [ -e "$_fp" ] || continue
+  _out=${_fp%/fingerprint/*}/out
+  rm -rf "${_fp%/*}"
+done
+[ -n "$_out" ] || _out=$tmp/gap-target/noalias-default/release/deps
+cp "$tmp/clean.ll" "$_out/noalias_fx.ll"
+touch -d "@$(($(date +%s) + 60))" "$_out/noalias_fx.ll"
+run gap-future 1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/gap-target"
+has gap-future "$flagged"
+echo "ok an earlier build's IR dated after the build is not scanned"
+
+# Incremental compilation on in the profile, with several codegen units:
+# rustc would hard-link a reused unit's .rcgu.ll from its incremental
+# cache, keeping the cache's older time, so a rerun would find no IR
+# newer than its stamp. noalias.sh builds with CARGO_INCREMENTAL=0, so
+# the rerun writes every unit's IR again and gives the same verdict.
+run incr 1 CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 \
+  NOALIAS_TARGET_DIR="$tmp/incr-target"
+has incr "$flagged"
+run incr-again 1 CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 \
+  NOALIAS_TARGET_DIR="$tmp/incr-target"
+has incr-again "$flagged"
+echo "ok incremental compilation in the profile, and its rerun"
 
 # An rlib alone: cargo names the IR noalias_fx-HASH.ll.
 lib no

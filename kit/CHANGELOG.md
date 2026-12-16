@@ -50,10 +50,15 @@ where it reports drift.
   `lib-CRATE` file) as well as `deps/`, so an older cargo works as
   before. A build script's `OUT_DIR`, a sibling there, is neither
   scanned nor cleared. Only IR the run's own build wrote (newer than a
-  stamp it makes a second before the build) is scanned, so an earlier
-  build's `CRATE.ll` left in an out directory with no fingerprint (an
-  interrupted build) cannot decide the verdict; each build takes a
-  second longer.
+  stamp it makes a second before the build, and not newer than one it
+  makes right after) is scanned, so an earlier build's `CRATE.ll` left
+  in an out directory with no fingerprint (an interrupted build, or a
+  build directory restored from a cache or from a machine whose clock
+  runs ahead) cannot decide the verdict; each build takes a second
+  longer. Its builds run with `CARGO_INCREMENTAL=0`, which outranks a
+  profile's `incremental = true`, so every codegen unit's IR is written
+  afresh rather than linked from the incremental cache with an older
+  time.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
   and later pass every rustc themselves,
   `--force-warn=unused_crate_dependencies` (which leaves unsafe_code's
