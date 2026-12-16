@@ -3,12 +3,16 @@
 # pull request ci/run:mutants-all, or run `chainctl checks run .
 # --check mutants-all`: for a change that touches many theorems, or
 # after a kit bump. It runs `make verus-mutants-all`, the runner over
-# every list whatever MUTANTS_BASE, VERUS_BASE or MUTANTS_ARGS the
-# port's Makefile sets (mutants.yaml's header says what the runner
-# checks and prints), split
+# every list, which no MUTANTS_BASE, VERUS_BASE or MUTANTS_ARGS narrows
+# (mutants.yaml's header says what the runner checks and prints), split
 # into two shards, mutant k to shard ((k-1) mod 2)+1 (MUTANTS_SHARD of
 # MUTANTS_SHARDS, the kit's mutants.sh header); the BAD lines go to
 # shard 1 alone, so the two instances together cover every mutant once.
+# The shard numbers come in the environment, and a Makefile's value
+# would beat them: the mutants targets fail a MUTANTS_SHARD or
+# MUTANTS_SHARDS that a makefile sets (and a MUTANTS_BASE or
+# MUTANTS_ARGS), so no port's Makefile can make both instances run one
+# shard.
 #
 # It is not a call check, and has no line in ci/kit-calls.rules: a check
 # that runs only on request gates no pull request, and kit-calls refuses

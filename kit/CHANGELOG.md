@@ -36,8 +36,8 @@ where it reports drift.
   verus-count` pass it while `VERUS_SUMMARY` is non-empty, its default.
 - Proof mutants run from a list in the port's tree (#284). The package
   installs `make/mutants.sh`, and `proved-port.mk` has `make
-  verus-mutants`, `make verus-mutants-all` (every list, whatever the
-  Makefile's `MUTANTS_BASE`, `VERUS_BASE` or `MUTANTS_ARGS` select) and
+  verus-mutants`, `make verus-mutants-all` (every list, which no
+  `MUTANTS_BASE`, `VERUS_BASE` or `MUTANTS_ARGS` narrows) and
   `make verus-mutants-check`. A theorem's mutants
   are `verus/mutants/<ID>.tsv` beside `verus/theorems/<ID>.md`, one
   tab-separated line per edit: `MUTANT FILE FROM TO KILL [PASS]`, with
@@ -76,7 +76,12 @@ where it reports drift.
   file, or a file it edits; a renamed file counts under both names);
   `MUTANTS_JOBS`
   runs mutants at once in their own copies, and
-  `MUTANTS_SHARD`/`MUTANTS_SHARDS` split them. Every mutant must be
+  `MUTANTS_SHARD`/`MUTANTS_SHARDS` split them. `MUTANTS_BASE`,
+  `MUTANTS_ARGS` (lists to run), `MUTANTS_SHARD` and `MUTANTS_SHARDS`
+  choose which mutants run, and the mutants targets take them only from the command
+  line or the environment: each target fails when a makefile sets one,
+  whose value would beat a check's own (the base it passes as
+  `VERUS_BASE`, the shard its foreach sets). Every mutant must be
   named in its theorem's `## Mutants` section. `make
   verus-mutants-check` runs no cargo: it checks each line's form and
   that each edit still applies to the tree.
@@ -90,8 +95,7 @@ where it reports drift.
 - A requested check template of its own,
   `templates/.chainguard/requested/mutants-all.yaml` (#284), which a
   port copies into `.chainguard/ci`: `mutants-all` runs `make
-  verus-mutants-all`, every list whatever the Makefile's
-  `MUTANTS_BASE`, `VERUS_BASE` or `MUTANTS_ARGS` select, in two shards
+  verus-mutants-all`, every list, in two shards
   on request only (`ci/run:mutants-all`), with no call
   line. It lives apart from `templates/.chainguard/ci`, whose checks
   calls-test still holds to a call line for every kit target, and its
@@ -143,7 +147,9 @@ where it reports drift.
    script, or a list for an interim check in the same form, moves to
    the kit's runner by deleting the script and calling `make
    verus-mutants VERUS_BASE="${CHAINGUARD_BASE_REVISION:?}"` from the
-   check, as the template's `mutants` does. A change to what a list's
+   check, as the template's `mutants` does; a `MUTANTS_BASE`,
+   `MUTANTS_ARGS`, `MUTANTS_SHARD` or `MUTANTS_SHARDS` in the port's
+   Makefile goes, since the mutants targets fail it. A change to what a list's
    checks read beyond the list, its theorem and its FILEs (a spec in
    another file, a test, the Makefile) selects no list: run `make
    verus-mutants VERUS_BASE=none` for it.

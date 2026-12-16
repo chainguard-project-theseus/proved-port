@@ -26,8 +26,10 @@
 #     no verus/make/templates a port still has, takes only the `- The
 #     kit` item as the review prompt's kit rule, and gives the same
 #     result with --installed as with its defaults;
-#   - verus-mutants and verus-mutants-check pass the port's settings to
-#     mutants.sh (kit/mutants-test.sh tests the script);
+#   - verus-mutants, verus-mutants-all and verus-mutants-check pass the
+#     port's settings to mutants.sh (kit/mutants-test.sh tests the
+#     script), and fail a MUTANTS_BASE, MUTANTS_ARGS, MUTANTS_SHARD or
+#     MUTANTS_SHARDS that a makefile sets;
 #   - lint-unsafe passes the port's settings to lint-unsafe.sh, whose
 #     self-test passes with these tools (kit/lint-unsafe-test.sh runs
 #     the rest of it with cargo);
@@ -451,21 +453,14 @@ expect "make -n verus-mutants, MUTANTS_BASE over VERUS_BASE" \
 expect "make -n verus-mutants takes VERUS_CARGO_FLAGS' --manifest-path for kani checks" \
   "$(shows verus-mutants VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml')" \
   "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' KANI_MANIFEST='crates/uutils/Cargo.toml' sh $home/make/mutants.sh"
-# verus-mutants-all runs every list: neither a base nor a list narrows
-# it, from the command line or from the port's Makefile, where
-# verus-mutants takes both.
+# verus-mutants-all runs every list: neither a base nor a list on the
+# command line narrows it, where verus-mutants takes both (a makefile
+# that sets one fails every mutants target: below, after refuses_make).
 expect "make -n verus-mutants-all" "$(shows verus-mutants-all)" \
   "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
 expect "make -n verus-mutants-all, a base, VERUS_BASE and a list" \
   "$(shows verus-mutants-all MUTANTS_BASE=origin/main VERUS_BASE=0123abc MUTANTS_ARGS=verus/mutants/T1.tsv VERUS_THREADS=8)" \
   "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='8' KANI_ARGS='' sh $home/make/mutants.sh"
-cp "$port/Makefile" "$tmp/Makefile.mutants"
-printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_BASE = HEAD' 'VERUS_BASE = 0123abc' 'MUTANTS_ARGS = verus/mutants/T1.tsv' "$pin" > "$port/Makefile"
-expect "make -n verus-mutants, a base and a list in the port's Makefile" "$(shows verus-mutants)" \
-  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh --changed HEAD verus/mutants/T1.tsv"
-expect "make -n verus-mutants-all, a base and a list in the port's Makefile" "$(shows verus-mutants-all)" \
-  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
-cp "$tmp/Makefile.mutants" "$port/Makefile"
 expect "make -n verus-mutants-check" "$(shows verus-mutants-check)" "sh $home/make/mutants.sh --check"
 expect "make -n verus-mutants-check, a list" "$(shows verus-mutants-check MUTANTS_ARGS=verus/mutants/T1.tsv)" \
   "sh $home/make/mutants.sh --check verus/mutants/T1.tsv"
@@ -663,6 +658,39 @@ refuses_make "make -n kani-regular with a --verbosity in KANI_CBMC_ARGS" "KANI_C
   kani-regular KANI_CBMC_ARGS='--unwind 4 --verbosity 0'
 refuses_make "make -n kani-regular with --verbosity=1 in KANI_CBMC_ARGS" "KANI_CBMC_ARGS sets --verbosity" \
   kani-regular KANI_CBMC_ARGS=--verbosity=1
+# The mutants targets take MUTANTS_BASE, MUTANTS_ARGS, MUTANTS_SHARD and
+# MUTANTS_SHARDS from the command line or the environment alone: a value
+# that a makefile sets fails each of them, since it would beat the
+# checks' own (the mutants check's VERUS_BASE, every list for
+# mutants-check, the foreach's MUTANTS_SHARD in the environment).
+cp "$port/Makefile" "$tmp/Makefile.mutants"
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_BASE = HEAD' "$pin" > "$port/Makefile"
+for t in verus-mutants verus-mutants-all verus-mutants-check; do
+  refuses_make "make -n $t with MUTANTS_BASE in the port's Makefile" "MUTANTS_BASE = HEAD is set in a makefile" \
+    "$t" VERUS_BASE=0123abc
+done
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_ARGS = verus/mutants/T1.tsv' "$pin" > "$port/Makefile"
+refuses_make "make -n verus-mutants-check with MUTANTS_ARGS in the port's Makefile" \
+  "MUTANTS_ARGS = verus/mutants/T1.tsv is set in a makefile" verus-mutants-check
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_SHARD = 1' "$pin" > "$port/Makefile"
+export MUTANTS_SHARD=2 MUTANTS_SHARDS=2
+refuses_make "make -n verus-mutants-all with MUTANTS_SHARD in the port's Makefile" \
+  "MUTANTS_SHARD = 1 is set in a makefile" verus-mutants-all
+unset MUTANTS_SHARD MUTANTS_SHARDS
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'override MUTANTS_SHARDS = 3' "$pin" > "$port/Makefile"
+refuses_make "make -n verus-mutants-all with an override of MUTANTS_SHARDS in the port's Makefile" \
+  "MUTANTS_SHARDS = 3 is set in a makefile" verus-mutants-all MUTANTS_SHARDS=2
+# A makefile's VERUS_BASE, or a selection variable it leaves empty,
+# chooses nothing: the command line's VERUS_BASE wins.
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_BASE =' 'VERUS_BASE = 0123abc' "$pin" > "$port/Makefile"
+expect "make -n verus-mutants, an empty MUTANTS_BASE and a VERUS_BASE in the port's Makefile" \
+  "$(shows verus-mutants VERUS_BASE=4567def)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh --changed 4567def"
+cp "$tmp/Makefile.mutants" "$port/Makefile"
+# The foreach's shard comes in the environment, and passes.
+expect "make -n verus-mutants-all, a shard in the environment" \
+  "$(export MUTANTS_SHARD=2 MUTANTS_SHARDS=2; shows verus-mutants-all)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
 refuses_make "make -n lint-unsafe with no UNSAFE_CRATES" "UNSAFE_CRATES is empty" lint-unsafe
 refuses_make "make -n lint-unsafe with a blank UNSAFE_CRATES" "UNSAFE_CRATES is empty" lint-unsafe UNSAFE_CRATES=' '
 refuses_make "make -n noalias with no NOALIAS_CRATE" "NOALIAS_CRATE is empty" noalias NOALIAS_TYPE=Heap

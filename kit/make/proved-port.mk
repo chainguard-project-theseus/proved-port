@@ -376,9 +376,15 @@ export KANI_CRATES KANI_FLAGS KANI_LIST_FLAGS KANI_JOBS KANI_FORMAT KANI_CBMC_AR
 # VERUS_BASE to that base, and no MUTANTS_ variable.
 # MUTANTS_ARGS go to mutants.sh after the options (list files to run).
 # verus-mutants-all runs every list, and takes neither MUTANTS_BASE,
-# VERUS_BASE nor MUTANTS_ARGS, from the command line or the Makefile:
-# a port's Makefile that sets MUTANTS_BASE = HEAD would have every shard
-# of a run over every list run the lists changed since HEAD.
+# VERUS_BASE nor MUTANTS_ARGS.
+# MUTANTS_BASE, MUTANTS_ARGS, MUTANTS_SHARD and MUTANTS_SHARDS choose
+# which mutants run, and the mutants targets take them only from the
+# command line or the environment: each target fails when a makefile
+# sets one to a value (mutants_selection_check). A Makefile's value
+# beats the environment, where a check's foreach puts MUTANTS_SHARD, and
+# MUTANTS_BASE beats the VERUS_BASE the mutants check passes, so a
+# port's MUTANTS_BASE = HEAD or MUTANTS_SHARD = 1 would have a check
+# run fewer mutants than it says.
 # The verus checks of a mutant take VERUS_CARGO_FLAGS, VERUS_FLAGS and
 # VERUS_THREADS as `make verus` does, and name only VERUS_CRATES when it
 # is set; its kani checks take the KANI_ settings and KANI_ARGS above.
@@ -394,6 +400,7 @@ MUTANTS_ARGS ?=
 export MUTANTS_DIR MUTANTS_THEOREMS MUTANTS_JOBS MUTANTS_SHARD MUTANTS_SHARDS \
   MUTANTS_TIMEOUT MUTANTS_CARGO_FLAGS
 mutants_base = $(strip $(or $(strip $(MUTANTS_BASE)),$(filter-out none,$(strip $(VERUS_BASE)))))
+mutants_selection_check = $(foreach v,MUTANTS_BASE MUTANTS_ARGS MUTANTS_SHARD MUTANTS_SHARDS,$(if $(and $(strip $($(v))),$(filter file override,$(origin $(v)))),$(error $(v) = $(strip $($(v))) is set in a makefile: the mutants targets take $(v) only from the command line or the environment, so that a check runs the mutants it says)))
 mutants_env = VERUS_CRATES='$(strip $(VERUS_CRATES))' VERUS_CARGO_FLAGS='$(strip $(VERUS_CARGO_FLAGS))' \
   VERUS_FLAGS='$(strip $(VERUS_FLAGS))' VERUS_THREADS='$(strip $(VERUS_THREADS))' \
   KANI_ARGS='$(strip $(KANI_ARGS))' $(kani_env)
@@ -451,14 +458,17 @@ kani-regular: ## every Kani harness one at a time in regular format with CBMC's 
 
 verus-mutants: ## the proof mutants: each must be refused as its theorem says (mutants.sh; MUTANTS_BASE or VERUS_BASE=<rev> for the changed lists)
 	$(proved_port_version_check)
+	$(mutants_selection_check)
 	$(mutants_env)sh $(PROVED_PORT_MAKE)mutants.sh $(if $(mutants_base),--changed $(mutants_base)) $(MUTANTS_ARGS)
 
 verus-mutants-all: ## every proof mutant list, whatever MUTANTS_BASE, VERUS_BASE or MUTANTS_ARGS select (mutants.sh)
 	$(proved_port_version_check)
+	$(mutants_selection_check)
 	$(mutants_env)sh $(PROVED_PORT_MAKE)mutants.sh
 
 verus-mutants-check: ## the proof mutants' lists still apply to the tree, with no cargo run (mutants.sh --check)
 	$(proved_port_version_check)
+	$(mutants_selection_check)
 	sh $(PROVED_PORT_MAKE)mutants.sh --check $(MUTANTS_ARGS)
 
 # --- unsafe code -----------------------------------------------------------
