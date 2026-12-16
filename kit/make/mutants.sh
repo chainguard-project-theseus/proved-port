@@ -1,6 +1,7 @@
 #!/bin/sh
 # mutants.sh [--check] [--changed REV] [LIST...]: a port's proof mutants
-# (`make verus-mutants` and `make verus-mutants-check`, proved-port.mk),
+# (`make verus-mutants`, `make verus-mutants-all` and `make
+# verus-mutants-check`, proved-port.mk),
 # which the theseus-proved-port package installs in
 # /usr/share/proved-port/make/. Run it from the port's root, the top of
 # its git checkout.
@@ -63,19 +64,23 @@
 #   PASS    checks of the KILL forms above, separated by `;`, that the
 #           mutant must pass before KILL runs: "Verus takes it, test X
 #           refuses it" is checked as the theorem states it, not only
-#           "something refused it".
+#           "something refused it". A PASS that names no check (only
+#           `;` and blanks) is BAD.
 #
-# `#` lines and blank lines are comments. A list names no file outside
-# the port's tracked tree.
+# `#` lines and blank lines are comments. FILE is a file git tracks (in
+# its index), and not a symbolic link: the run copies only what git
+# tracks, --check reads the same files, and no edit follows a link out
+# of the copy.
 #
 # Which lists: the LISTs named; else, with --changed REV, every list of
 # MUTANTS_DIR that changed since REV, whose theorem file changed, or one
-# of whose FILEs changed (git diff REV...HEAD, so a base that moved on
-# adds nothing); else every list of MUTANTS_DIR. No list to run passes,
-# saying so. A change to anything else a mutant's checks read (a spec in
-# another file, a test a KILL runs, the Makefile) selects no list: such
-# a change runs every list, with no --changed (`make verus-mutants
-# VERUS_BASE=none MUTANTS_BASE=`).
+# of whose FILEs changed (git diff --no-renames REV...HEAD: a FILE
+# renamed away counts as changed under its old name, and a base that
+# moved on adds nothing); else every list of MUTANTS_DIR. No list to
+# run passes, saying so. A change to anything else a mutant's checks
+# read (a spec in another file, a test a KILL runs, the Makefile)
+# selects no list: such a change runs every list, with no --changed
+# (`make verus-mutants-all`).
 #
 # A run copies the tracked tree (the working tree's tracked files, as
 # `git stash create` records them, or HEAD when nothing changed; a stash
@@ -88,13 +93,21 @@
 # occur as stated, an edit changes nothing or its edits together leave
 # every file as it was, runs PASS and then KILL, each check under its
 # own MUTANTS_TIMEOUT seconds (default 1800; 0 for no limit) on a copy
-# made again for it, and puts the copy back as it was: a file the
-# mutant or a check changed or deleted is restored, one a check created
-# is deleted, a file's run bit is set as git has it, and the copy is
-# then checked against the unmutated tree (after each control run too).
-# That reads the whole copy once for each check.
+# made again for it. A KILL check that refuses the mutant runs once
+# more, at once, on the unmutated copy, where it must pass: a refusal it
+# would give anyway, from state it keeps outside the copy (in
+# CARGO_TARGET_DIR or elsewhere), is no kill. So a KILLED mutant costs
+# two runs of its check. After each run the copy is put back as it was:
+# a file the mutant or a check changed or deleted is restored, one a
+# check created is deleted, a link points where it did, each file and
+# directory has its mode back, and the copy is then checked against the
+# unmutated tree (after each control run too). That reads the whole
+# copy once for each check.
 # Each copy has its own CARGO_TARGET_DIR, outside its tree. Every check
-# reads its stdin from /dev/null.
+# reads its stdin from /dev/null and runs in a session of its own
+# (setsid): at its limit it gets TERM, and KILL 5 seconds later, and a
+# check that ends at its limit is a timeout; whatever it started and
+# left running is killed when it ends.
 #
 # Each mutant prints one line:
 #
@@ -104,13 +117,16 @@
 #   TIMEOUT <ID>/<MUTANT> by <check>: no answer in N s (a hang is no kill)
 #   BAD <LIST>:<line> <ID>/<MUTANT>: <why>
 #
-# BAD is a malformed or stale line (a FROM that moved), a mutant that
-# changes nothing, an unknown check, a check that fails in a way its kind
+# BAD is a malformed or stale line (a FROM that moved), a FILE git does
+# not track or that is a link, a mutant that changes nothing, an unknown
+# check, a PASS that names none, a check that fails in a way its kind
 # does not count (a verus, kani or test check that does not reach the
 # prover or the tests: the mutant does not build; a test check that
 # runs no test), an equivalent mutant with nothing to pass, a PASS check that
 # refuses it (for an equivalent mutant with no PASS, a KILL check of its
-# list), or a MUTANT its theorem's "Mutants" section lacks. Then a
+# list), a KILL check that refuses the unmutated copy too, right after
+# it refused the mutant, or gives no answer there, or a MUTANT its
+# theorem's "Mutants" section lacks. Then a
 # table, one `<ID> <MUTANT> <OUTCOME>` line each, and a summary line that
 # names the commit and the tree the run read:
 #
@@ -123,7 +139,8 @@
 # fails.
 #
 # --check applies no mutant to the port: it checks every line's form, its
-# checks' form, that each FROM still occurs as stated (edits applied in
+# checks' form, that each FILE is a tracked file and no link, that each
+# FROM still occurs as stated (edits applied in
 # order to scratch copies of the files) and that each edit changes the
 # file, and that each MUTANT is in its theorem's "Mutants" section. It
 # runs no cargo and takes seconds, so a check can run it on every pull
@@ -206,8 +223,12 @@ fi
 
 top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "mutants: not in a git checkout" >&2; exit 2; }
 [ "$(cd "$top" && pwd -P)" = "$(pwd -P)" ] || { echo "mutants: run it from the port's root ($top)" >&2; exit 2; }
-if [ -z "$check" ] && [ "$tmo" -gt 0 ]; then
-	command -v timeout >/dev/null 2>&1 || { echo "mutants: no timeout on PATH (MUTANTS_TIMEOUT=0 runs without a limit)" >&2; exit 2; }
+if [ -z "$check" ]; then
+	command -v setsid >/dev/null 2>&1 || { echo "mutants: no setsid on PATH (each check runs in a session of its own)" >&2; exit 2; }
+	if [ "$tmo" -gt 0 ]; then
+		timeout -k 1 1 true > /dev/null 2>&1 ||
+			{ echo "mutants: no timeout on PATH that takes -k (MUTANTS_TIMEOUT=0 runs without a limit)" >&2; exit 2; }
+	fi
 fi
 
 tab=$(printf '\t')
@@ -218,12 +239,37 @@ else
 	tmp=$(mktemp -d) || exit 2
 fi
 tmp=$(cd "$tmp" && pwd) || exit 2
+# stop: on the way out, the workers and the checks still running go
+# (each check is a process group of its own, which run records as
+# pgid.<ID> while it runs).
+pids=
+# shellcheck disable=SC2329  # called from the EXIT trap
+stop() {
+	set +f
+	# shellcheck disable=SC2086  # the workers' process IDs
+	[ -z "$pids" ] || kill $pids 2> /dev/null
+	for _f in "$tmp"/pgid.*; do
+		[ ! -f "$_f" ] || kill -KILL "-${_f##*.}" 2> /dev/null
+	done
+	return 0
+}
 if [ -n "${MUTANTS_KEEP:-}" ]; then
-	trap 'echo "mutants: the copies are in $tmp" >&2' EXIT
+	trap 'stop; echo "mutants: the copies are in $tmp" >&2' EXIT
 else
-	trap 'rm -rf "$tmp"' EXIT
+	trap 'stop; rm -rf "$tmp"' EXIT
 fi
 trap 'exit 2' HUP INT TERM
+# run takes the check's process ID for its process group, which holds
+# only when setsid runs the check in place: it forks when its caller
+# leads a process group (a shell with job control), and its parent
+# then ends at once.
+if [ -z "$check" ]; then
+	(exec setsid sh -c 'echo $$') > "$tmp/setsid.pid" 2> /dev/null &
+	p=$!
+	wait "$p"
+	[ "$(cat "$tmp/setsid.pid")" = "$p" ] ||
+		{ echo "mutants: setsid does not run the check in place here (a shell with job control?)" >&2; exit 2; }
+fi
 
 # --- which lists ------------------------------------------------------------
 : > "$tmp/lists"
@@ -240,7 +286,9 @@ fi
 if [ -n "$base" ]; then
 	git rev-parse -q --verify "$base^{commit}" >/dev/null || { echo "mutants: cannot resolve $base" >&2; exit 2; }
 	# -z: the names as they are, not quoted as core.quotePath would.
-	git diff -z --name-only "$base...HEAD" > "$tmp/changed.z" || { echo "mutants: git diff $base...HEAD fails" >&2; exit 2; }
+	# --no-renames: a rename is its old name and its new one, whatever
+	# diff.renames says, so a list whose FILE moved away runs.
+	git diff -z --name-only --no-renames "$base...HEAD" > "$tmp/changed.z" || { echo "mutants: git diff $base...HEAD fails" >&2; exit 2; }
 	tr '\000' '\n' < "$tmp/changed.z" > "$tmp/changed"
 	: > "$tmp/picked"
 	while IFS= read -r l; do
@@ -251,8 +299,10 @@ if [ -n "$base" ]; then
 			printf '%s\n' "$l"
 			[ -z "$thm" ] || printf '%s\n' "$thm/$id.md"
 			awk -F '\t' '!/^#/ && NF >= 2 { f = $2; sub(/#.*/, "", f); print f }' "$l"
-		} | norm | sort -u > "$tmp/names"
-		if [ -n "$(sort -u "$tmp/changed" | comm -12 - "$tmp/names")" ]; then
+		} | norm | LC_ALL=C sort -u > "$tmp/names"
+		# One order for sort and comm: BusyBox's sort follows the locale,
+		# its comm compares bytes.
+		if [ -n "$(LC_ALL=C sort -u "$tmp/changed" | LC_ALL=C comm -12 - "$tmp/names")" ]; then
 			printf '%s\n' "$l" >> "$tmp/picked"
 		fi
 	done < "$tmp/lists"
@@ -382,6 +432,10 @@ passes() {
 # PASS FROM, bad the BAD lines. K counts the mutants of all lists in
 # order. FROM says where PASS came from: `line`, or `list` for an
 # equivalent mutant with no PASS, which takes its list's KILL checks.
+# What git tracks, the files the run copies.
+git ls-files -z > "$tmp/tracked.z" 2> "$tmp/ls.err" ||
+	{ echo "mutants: git ls-files fails, so the files git tracks are not known: $(head -n 1 "$tmp/ls.err")" >&2; exit 2; }
+tr '\000' '\n' < "$tmp/tracked.z" > "$tmp/tracked"
 : > "$tmp/plan"
 : > "$tmp/index"
 : > "$tmp/bad"
@@ -427,6 +481,7 @@ while IFS= read -r l; do
 			esac
 			if [ -n "$pass" ]; then
 				passes "$pass" > "$tmp/passes"
+				[ -s "$tmp/passes" ] || why="PASS \"$pass\" names no check"
 				while IFS= read -r p; do
 					w=$(why "$p")
 					case $w in
@@ -442,8 +497,18 @@ while IFS= read -r l; do
 			fi
 			printf '%s%s%s%s%s%s%s%s%s%s%s\n' "$k" "$us" "$id" "$us" "$mut" "$us" "$where" "$us" "$kill" "$us" "$pass" >> "$tmp/lindex"
 		fi
-		if [ ! -f "$path" ]; then
-			echo "BAD $where $id/$mut: no file $path" >> "$tmp/bad"
+		fwhy=
+		if [ -L "$path" ]; then
+			fwhy="FILE is a symbolic link, which an edit would follow out of the copy: $path"
+		elif [ ! -e "$path" ]; then
+			fwhy="no file $path"
+		elif ! grep -qxF -- "$path" "$tmp/tracked"; then
+			fwhy="FILE is not a file git tracks, which the run does not copy: $path"
+		elif [ ! -f "$path" ]; then
+			fwhy="FILE is not a regular file: $path"
+		fi
+		if [ -n "$fwhy" ]; then
+			echo "BAD $where $id/$mut: $fwhy" >> "$tmp/bad"
 			printf '%s\n' "$k" >> "$tmp/dropped"
 		fi
 		printf '%s%s%s%s%s%s%s%s%s%s%s%s%s\n' "$k" "$us" "$where" "$us" "$path" "$us" "$occ" "$us" "$occs" "$us" "$from" "$us" "$to" >> "$tmp/plan"
@@ -515,6 +580,7 @@ mutate() {
 	: > "$_s/touched"
 	awk -F "$us" -v k="$_k" '$1 == k' "$tmp/plan" > "$_s/edits"
 	while IFS="$us" read -r _ _where _path _occ _occs _from _to; do
+		[ ! -L "$_d/$_path" ] || { echo "($_where) $_path is a symbolic link"; return 1; }
 		if [ ! -f "$_s/orig/$_path" ]; then
 			mkdir -p "$(dirname "$_s/orig/$_path")"
 			cp "$_d/$_path" "$_s/orig/$_path" || { echo "cannot read $_path"; return 1; }
@@ -594,7 +660,12 @@ fi
 # /dev/null (a check that reads stdin would eat the loop's list). 0 it
 # passed, 1 it refused in its kind's way, 3 it failed otherwise, 4 it
 # timed out, 5 a test check passed with no test run (cargo's filter
-# matched none: no test checked anything).
+# matched none: no test checked anything). The check runs in a session
+# of its own (setsid), so its process group is its process ID: TERM at
+# the limit, KILL 5 seconds on (timeout -k), and after it ends, KILL to
+# whatever of the group is left. A check that ends at its limit or after
+# it timed out, whatever its status: BusyBox's timeout leaves the
+# check's own status, which a check that catches TERM chooses.
 run() {
 	_d=$1 _log=$3
 	set -f
@@ -603,31 +674,42 @@ run() {
 	_kind=$1
 	shift
 	_to=
-	[ "${_tmo:-0}" -gt 0 ] && _to="timeout $_tmo"
+	[ "${_tmo:-0}" -gt 0 ] && _to="timeout -k 5 $_tmo"
+	_t0=$(date +%s)
 	case $_kind in
 	verus)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec $_to cargo verus focus --locked -p "$1" ${VERUS_CARGO_FLAGS:-} -- ${2:+--verify-only-module "$2"} ${VERUS_THREADS:+--num-threads "$VERUS_THREADS"} ${VERUS_FLAGS:-}) < /dev/null > "$_log" 2>&1
+		(cd "$_d" && exec setsid $_to cargo verus focus --locked -p "$1" ${VERUS_CARGO_FLAGS:-} -- ${2:+--verify-only-module "$2"} ${VERUS_THREADS:+--num-threads "$VERUS_THREADS"} ${VERUS_FLAGS:-}) < /dev/null > "$_log" 2>&1 &
 		;;
 	kani)
 		# shellcheck disable=SC2086
-		(cd "$_d" && KANI_CRATES=$1 KANI_HARNESS=$2 KANI_ONLY='' KANI_EXCLUDE='' KANI_SHARD='' KANI_SHARDS='' KANI_NONE='' KANI_JOBS='' exec $_to sh "$here/kani.sh" ${KANI_ARGS:-}) < /dev/null > "$_log" 2>&1
+		(cd "$_d" && KANI_CRATES=$1 KANI_HARNESS=$2 KANI_ONLY='' KANI_EXCLUDE='' KANI_SHARD='' KANI_SHARDS='' KANI_NONE='' KANI_JOBS='' exec setsid $_to sh "$here/kani.sh" ${KANI_ARGS:-}) < /dev/null > "$_log" 2>&1 &
 		;;
 	test)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec $_to cargo test --locked -p "$1" ${MUTANTS_CARGO_FLAGS:-} -- ${2:+"$2"}) < /dev/null > "$_log" 2>&1
+		(cd "$_d" && exec setsid $_to cargo test --locked -p "$1" ${MUTANTS_CARGO_FLAGS:-} -- ${2:+"$2"}) < /dev/null > "$_log" 2>&1 &
 		;;
 	build)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec $_to cargo check --locked -p "$1" --all-targets ${MUTANTS_CARGO_FLAGS:-}) < /dev/null > "$_log" 2>&1
+		(cd "$_d" && exec setsid $_to cargo check --locked -p "$1" --all-targets ${MUTANTS_CARGO_FLAGS:-}) < /dev/null > "$_log" 2>&1 &
 		;;
 	make)
 		# shellcheck disable=SC2086
-		(cd "$_d" && exec $_to make "$1") < /dev/null > "$_log" 2>&1
+		(cd "$_d" && exec setsid $_to make "$1") < /dev/null > "$_log" 2>&1 &
+		;;
+	*)
+		set +f
+		return 3
 		;;
 	esac
+	_p=$!
+	: > "$tmp/pgid.$_p"
+	wait "$_p"
 	_rc=$?
+	kill -KILL "-$_p" 2> /dev/null
+	rm -f "$tmp/pgid.$_p"
 	set +f
+	[ -z "$_to" ] || [ $(($(date +%s) - _t0)) -lt "$_tmo" ] || return 4
 	if [ "$_rc" -eq 0 ]; then
 		[ "$_kind" != test ] || grep -Eq '^test result: ok\. [1-9][0-9]* passed' "$_log" || return 5
 		return 0
@@ -665,11 +747,17 @@ first() {
 
 # --- the run ----------------------------------------------------------------
 # sums DIR: a line for each file under DIR, `CRC SIZE ./PATH`, sorted;
-# others DIR: every other path (directories, links), and `x ./PATH` for
-# each file its owner may run, sorted; modes DIR: those `x` lines.
+# others DIR: every other path (directories, links), `l ./PATH<US>TARGET`
+# for each link, and `m MODE ./PATH` for each path but links, sorted.
 sums() { (cd "$1" && find . -type f -exec cksum {} +) | LC_ALL=C sort; }
-others() { (cd "$1" && { find . ! -type f; find . -type f -perm -100 | sed 's/^/x /'; }) | LC_ALL=C sort; }
-modes() { grep '^x ' "$1"; }
+others() {
+	# shellcheck disable=SC2016  # the inner shell's program
+	(cd "$1" && {
+		find . ! -type f
+		find . -type l -exec sh -c 'for p; do printf "l %s\037%s\n" "$p" "$(readlink "$p")"; done' sh {} +
+		find . ! -type l -exec stat -c 'm %a %n' {} +
+	}) | LC_ALL=C sort
+}
 
 # clean TREE STATE: puts TREE back as the unmutated tree has it, after a
 # mutant and its checks: a path a check created goes, a file the mutant
@@ -679,7 +767,7 @@ modes() { grep '^x ' "$1"; }
 clean() {
 	_t=$1 _st=$2
 	others "$_t" > "$_st/others" || return 1
-	LC_ALL=C comm -13 "$tmp/pristine.others" "$_st/others" | grep -v '^x ' > "$_st/extra"
+	LC_ALL=C comm -13 "$tmp/pristine.others" "$_st/others" | grep -v '^[lm] ' > "$_st/extra"
 	sums "$_t" > "$_st/sums" || return 1
 	LC_ALL=C comm -13 "$tmp/pristine.sums" "$_st/sums" | cut -d ' ' -f 3- > "$_st/changed"
 	# A file the unmutated tree lacks goes; one it has is restored below.
@@ -690,22 +778,21 @@ clean() {
 		rm -rf "${_t:?}/$_p" || return 1
 	done < "$_st/extra"
 	# What the unmutated tree has and TREE lacks or holds otherwise.
-	(cd "$tmp/pristine" && LC_ALL=C comm -23 "$tmp/pristine.others" "$_st/others" | grep -v '^x ' | while IFS= read -r _p; do
+	(cd "$tmp/pristine" && LC_ALL=C comm -23 "$tmp/pristine.others" "$_st/others" | grep -v '^[lm] ' | while IFS= read -r _p; do
 		[ -e "$_t/$_p" ] || [ -L "$_t/$_p" ] || cp -RP "$_p" "$_t/$_p" || exit 1
 	done) || return 1
 	LC_ALL=C comm -23 "$tmp/pristine.sums" "$_st/sums" | cut -d ' ' -f 3- | while IFS= read -r _p; do
 		mkdir -p "$(dirname "$_t/$_p")" && cat "$tmp/pristine/$_p" > "$_t/$_p" || exit 1
 	done || return 1
-	# Who may run a file, as the unmutated tree has it (git keeps that
-	# bit and no other).
+	# A link that points elsewhere comes back from the pristine copy.
 	others "$_t" > "$_st/others" || return 1
-	modes "$tmp/pristine.others" > "$_st/x.want"
-	modes "$_st/others" > "$_st/x.have"
-	LC_ALL=C comm -23 "$_st/x.want" "$_st/x.have" | cut -c 3- | while IFS= read -r _p; do
-		chmod u+x "$_t/$_p" || exit 1
+	LC_ALL=C comm -23 "$tmp/pristine.others" "$_st/others" | grep '^l ' | cut -c 3- | cut -d "$us" -f 1 | while IFS= read -r _p; do
+		rm -rf "${_t:?}/$_p" && (cd "$tmp/pristine" && cp -RP "$_p" "$_t/$_p") || exit 1
 	done || return 1
-	LC_ALL=C comm -13 "$_st/x.want" "$_st/x.have" | cut -c 3- | while IFS= read -r _p; do
-		chmod a-x "$_t/$_p" || exit 1
+	# Each path's mode, as the unmutated tree has it.
+	others "$_t" > "$_st/others" || return 1
+	LC_ALL=C comm -23 "$tmp/pristine.others" "$_st/others" | grep '^m ' | cut -c 3- | while IFS= read -r _l; do
+		chmod "${_l%% *}" "$_t/${_l#* }" || exit 1
 	done || return 1
 	sums "$_t" | cmp -s - "$tmp/pristine.sums" && others "$_t" | cmp -s - "$tmp/pristine.others"
 }
@@ -830,7 +917,24 @@ worker() {
 					case $? in
 					0) out="SURVIVED${tab}SURVIVED $id/$mut by $kill: it passed" ;;
 					5) out="BAD${tab}BAD $where $id/$mut: $kill runs no test (its filter matches none?)" ;;
-					1) out="KILLED${tab}KILLED $id/$mut by $kill: $(first "$_c/state/log" "$kill")" ;;
+					1)
+						# Confirmed on the unmutated copy, at once: a
+						# check that refuses it too refused what an
+						# earlier check left outside the copy (in
+						# CARGO_TARGET_DIR, say), not the mutant.
+						_why=$(first "$_c/state/log" "$kill")
+						if ! clean "$_c/tree" "$_c/state"; then
+							echo "FATAL${tab}cannot put back copy $_j to confirm the kill of $id/$mut" >> "$tmp/results.$_j"
+							return
+						fi
+						_tmo=$tmo run "$_c/tree" "$kill" "$_c/state/log2"
+						case $? in
+						0) out="KILLED${tab}KILLED $id/$mut by $kill: $_why" ;;
+						4) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then gave no answer in $tmo s on the unmutated copy: the kill is not confirmed" ;;
+						5) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, then ran no test on the unmutated copy: the kill is not confirmed" ;;
+						*) out="BAD${tab}BAD $where $id/$mut: $kill refused the mutant, and refuses the unmutated copy too, right after (state it keeps outside the copy?): $(first "$_c/state/log2" "$kill")" ;;
+						esac
+						;;
 					3)
 						case $kill in
 						build\ *) out="BAD${tab}BAD $where $id/$mut: $kill fails with no \`error: could not compile\` line (cargo stopped before the compiler?): $(first "$_c/state/log" "$kill")" ;;
@@ -869,6 +973,8 @@ if [ "$nidx" -gt 0 ]; then
 		w=$((w + 1))
 	done
 	for p in $pids; do wait "$p"; done
+	# Ended: none of these IDs is a worker any more.
+	pids=
 fi
 
 # --- the summary ------------------------------------------------------------

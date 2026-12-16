@@ -7,8 +7,9 @@
 # kani check, NOBUILD every cargo check before it checks anything (a
 # compiler error), NOLOCK every cargo check before the compiler (a lock
 # file cargo cannot resolve), FAKE every check with a compiler error that
-# quotes the kinds' lines, HANG makes it hang. Each case spells out the
-# lines it expects:
+# quotes the kinds' lines, HANG makes it hang, STUBBORN makes it hang
+# ignoring TERM, with a child that ignores it too. Each case spells out
+# the lines it expects:
 #   - a list whose mutants are all killed or equivalent passes: verus,
 #     test, kani, build and make kills, a PASS check that passes first,
 #     a mutant of two edits (one of them spanning lines, with \n, \t and
@@ -27,28 +28,36 @@
 #     kind's line, a build check that fails before the compiler, an
 #     equivalent mutant with no PASS that a KILL check of its list
 #     refuses, one in a list with no KILL check, a KILL with blanks
-#     around its words, a test check whose filter matches no test;
+#     around its words, a test check whose filter matches no test, a
+#     FILE that is a symbolic link (one that points out of the port:
+#     its target stays as it was) or that git does not track, a PASS of
+#     `;` and blanks alone, a KILL check that refuses the unmutated copy
+#     too (a PASS check left a file in CARGO_TARGET_DIR), a check that
+#     ignores TERM (it and its child are killed at the limit);
 #   - an equivalent mutant with no PASS runs its list's KILL checks; a
 #     verus check with no MODULE verifies the whole crate;
 #   - FILE#N/M replaces the Nth occurrence; a file with no final newline
 #     keeps none, and a FROM cannot match a newline it lacks; a name that
 #     ends a sentence in the theorem is found;
-#   - a check that writes into the copy, or takes away a file's run bit,
-#     does not reach the next mutant, and a PASS check's files do not
+#   - a check that writes into the copy, takes away a file's run bit or
+#     points a link elsewhere, does not reach the next mutant, and a
+#     PASS check's files do not
 #     reach the KILL check; a file git archive would leave out
 #     (export-ignore) is in the copy;
 #   - a check that fails on the unmutated copy exits 2, also when an
-#     earlier check reads stdin; a stash that fails exits 2;
-#   - --check reports a stale line, runs no cargo, and passes a good list;
+#     earlier check reads stdin; an index git cannot read and a stash
+#     that fails exit 2;
+#   - --check reports a stale line, a FILE that is a link or untracked,
+#     runs no cargo, and passes a good list;
 #   - --changed picks the lists whose list, theorem or FILE changed (a
 #     list alone, and with MUTANTS_DIR spelled ./dir/; a FILE whose name
-#     git quotes), and passes with
-#     nothing to run;
+#     git quotes; a FILE renamed away, with diff.renames on), and passes
+#     with nothing to run;
 #   - MUTANTS_JOBS=2 gives the table one job gives, and the shards split
 #     the mutants between them (shard 0 prints the split);
 #   - usage and settings errors exit 2.
 # No Verus, Kani or cargo runs. Run it from the repository root; it needs
-# git and timeout.
+# git, setsid and a timeout that takes -k.
 set -eu
 
 src=$(pwd)/kit/make/mutants.sh
@@ -81,6 +90,12 @@ cat > "$tmp/bin/cargo" <<'EOF'
 echo "cargo $* CARGO_TARGET_DIR=${CARGO_TARGET_DIR-}" >> "$STUB_LOG"
 case "$*" in *' -p broken'*) echo "error: broken crate"; exit 1 ;; esac
 if grep -rq HANG src; then sleep 30; fi
+if grep -rq STUBBORN src; then
+	trap '' TERM
+	sleep 30 &
+	echo $! > "$STUB_LOG.sleep"
+	wait
+fi
 if grep -rq NOBUILD src; then
 	echo "error[E0425]: cannot find value \`z\` in this scope"
 	echo "  --> src/a.rs:2:5"
@@ -169,6 +184,13 @@ prepare:
 	touch prepared
 unprepared:
 	test ! -e prepared
+prepare-target:
+	mkdir -p "$$CARGO_TARGET_DIR" && touch "$$CARGO_TARGET_DIR/prepared"
+unprepared-target:
+	test ! -e "$$CARGO_TARGET_DIR/prepared"
+relink:
+	[ "$$(readlink data/lnk)" = c.txt ]
+	ln -sfn ../Makefile data/lnk
 EOF
 theorem() { # ID MUTANT...: a theorem file whose Mutants section names them
 	f=verus/theorems/$1.md
@@ -371,6 +393,26 @@ row EQLIST q2 src/a.rs 'fn two' 'fn two /* BROKEN_TEST */' 'test core'
 theorem EQNOKILL e1 e2
 row EQNOKILL e1 src/a.rs '    1' '    1 // BROKEN_TEST' 'equivalent: nothing reads it'
 row EQNOKILL e2 src/a.rs 'fn two' 'fn two /* BROKEN_TEST */' 'test core'
+theorem TSTATE ts1
+row TSTATE ts1 src/a.rs 'fn one' 'fn one /* harmless */' 'make unprepared-target' 'make prepare-target'
+theorem LINK lk1 lk2
+row LINK lk1 src/a.rs 'fn one' 'fn one /* harmless */' 'make relink'
+row LINK lk2 src/a.rs 'fn two' 'fn two /* harmless */' 'make relink'
+ln -s c.txt data/lnk
+# A tracked link out of the port, and a file git ignores (data/, which
+# the src the cases compare leaves out).
+printf 'fn out() {}\n' > "$tmp/outside.rs"
+ln -s "$tmp/outside.rs" data/out.rs
+printf 'data/gen.rs\n' >> .git/info/exclude
+printf 'fn gen() {}\n' > data/gen.rs
+theorem OUTLINK ol1
+row OUTLINK ol1 data/out.rs 'fn out' 'fn out /* BROKEN_TEST */' 'test core'
+theorem UNTRACKED un1
+row UNTRACKED un1 data/gen.rs 'fn gen' 'fn gen /* BROKEN_TEST */' 'test core'
+theorem EQSEP es1
+row EQSEP es1 src/a.rs 'let x' 'let _x' 'equivalent: nothing reads it' ' ; '
+theorem STUBBORN sb1
+row STUBBORN sb1 src/a.rs '    1' '    1 // STUBBORN' 'test core'
 commit two
 head=$(git rev-parse HEAD)
 tree=$(git rev-parse 'HEAD^{tree}')
@@ -379,6 +421,16 @@ one SURV 1 'SURVIVED SURV/s1 by verus core a: it passed' 'SURV s1 SURVIVED' \
 	"mutants: at $head (tree $tree): 0 killed, 0 equivalent, 1 survived, 0 timeouts, 0 bad, in 1 lists"
 export MUTANTS_TIMEOUT=1
 one HANG 1 'TIMEOUT HANG/h1 by test core: no answer in 1 s' 'HANG h1 TIMEOUT'
+# A check that ignores TERM, with a child that ignores it too: both are
+# killed at the limit, and the runner does not wait for them.
+one STUBBORN 1 'TIMEOUT STUBBORN/sb1 by test core: no answer in 1 s' 'STUBBORN sb1 TIMEOUT'
+sp=$(cat "$STUB_LOG.sleep")
+i=0
+while kill -0 "$sp" 2> /dev/null && [ "$(cut -d ' ' -f 3 "/proc/$sp/stat" 2> /dev/null)" != Z ]; do
+	i=$((i + 1))
+	[ "$i" -le 20 ] || fail "STUBBORN: the check's child $sp still runs after the run"
+	sleep 0.1
+done
 unset MUTANTS_TIMEOUT
 one STALE 1 'BAD verus/mutants/STALE.tsv:1 STALE/st1: (verus/mutants/STALE.tsv:1) FROM occurs 0 times in src/a.rs, want once: not there' \
 	'BAD verus/mutants/STALE.tsv:2 STALE/st2: (verus/mutants/STALE.tsv:2) FROM occurs 2 times in src/a.rs, want once: 2;' \
@@ -398,10 +450,11 @@ one UNKNOWN 1 'BAD verus/mutants/UNKNOWN.tsv:1 UNKNOWN/u1: unknown KILL: prove c
 : > "$STUB_LOG"
 one EQNOPASS 1 'BAD verus/mutants/EQNOPASS.tsv:1 EQNOPASS/q1: marked equivalent with no PASS, and its list has no KILL check to pass'
 [ ! -s "$STUB_LOG" ] || fail "EQNOPASS: an equivalent mutant in a list with no KILL check ran $(cat "$STUB_LOG")"
-# Here test core: its control, q1 and q2.
+# Here test core: its control, q1, q2, and q2's kill confirmed on the
+# unmutated copy.
 : > "$STUB_LOG"
 one EQLIST 0 'EQUIVALENT EQLIST/q1: the name is unused' "KILLED EQLIST/q2 by test core: thread 'tests::one' panicked at src/a.rs:9:5:"
-[ "$(grep -c '^cargo test --locked -p core ' "$STUB_LOG")" -eq 3 ] || fail "EQLIST: got = $(cat "$STUB_LOG"), want = test core three times"
+[ "$(grep -c '^cargo test --locked -p core ' "$STUB_LOG")" -eq 4 ] || fail "EQLIST: got = $(cat "$STUB_LOG"), want = test core four times"
 one EQNOKILL 1 "BAD verus/mutants/EQNOKILL.tsv:1 EQNOKILL/e1: marked equivalent, but refused by test core, a KILL check of its list: thread 'tests::one' panicked at src/a.rs:9:5:"
 one VNOMOD 0 'KILLED VNOMOD/v1 by verus core: error: postcondition not satisfied (src/a.rs:1:1)'
 grep -q '^cargo verus focus --locked -p core -- *CARGO' "$STUB_LOG" || fail "VNOMOD: got = $(cat "$STUB_LOG"), want = cargo verus focus with no --verify-only-module"
@@ -444,6 +497,30 @@ one VCRATE 1 'BAD verus/mutants/VCRATE.tsv:1 VCRATE/v1: KILL verus extra a: extr
 one MODES 1 'SURVIVED MODES/x1 by make modes: it passed' 'SURVIVED MODES/x2 by make modes: it passed'
 one ORDER 1 'SURVIVED ORDER/o1 by make unprepared: it passed'
 one ZERO 2 'mutants: test core nosuch runs no test on the unmutated copy (its filter matches none?)'
+# A file a PASS check leaves in CARGO_TARGET_DIR, outside the copy, makes
+# the KILL check refuse the unmutated copy too: no kill.
+one TSTATE 1 'BAD verus/mutants/TSTATE.tsv:1 TSTATE/ts1: make unprepared-target refused the mutant, and refuses the unmutated copy too, right after (state it keeps outside the copy?): (no error line)'
+# A check that points a tracked link elsewhere does not reach the next
+# mutant.
+one LINK 1 'SURVIVED LINK/lk1 by make relink: it passed' 'SURVIVED LINK/lk2 by make relink: it passed'
+[ "$(readlink data/lnk)" = c.txt ] || fail "LINK: the port's link changed"
+# A FILE that is a link (here out of the port) or that git does not
+# track; a PASS of separators alone.
+one OUTLINK 1 'BAD verus/mutants/OUTLINK.tsv:1 OUTLINK/ol1: FILE is a symbolic link, which an edit would follow out of the copy: data/out.rs'
+[ "$(cat "$tmp/outside.rs")" = 'fn out() {}' ] || fail "OUTLINK: the link's target changed: $(cat "$tmp/outside.rs")"
+one UNTRACKED 1 'BAD verus/mutants/UNTRACKED.tsv:1 UNTRACKED/un1: FILE is not a file git tracks, which the run does not copy: data/gen.rs'
+set +e
+got=$(sh "$mut" --check verus/mutants/OUTLINK.tsv verus/mutants/UNTRACKED.tsv 2>&1)
+rc=$?
+set -e
+want='BAD verus/mutants/OUTLINK.tsv:1 OUTLINK/ol1: FILE is a symbolic link, which an edit would follow out of the copy: data/out.rs
+BAD verus/mutants/UNTRACKED.tsv:1 UNTRACKED/un1: FILE is not a file git tracks, which the run does not copy: data/gen.rs
+mutants --check: 0 mutants in 2 lists, 2 bad'
+[ "$rc" -eq 1 ] && [ "$got" = "$want" ] || fail "--check, a link and an untracked FILE: got = exit $rc,
+$got
+want = exit 1,
+$want"
+one EQSEP 1 'BAD verus/mutants/EQSEP.tsv:1 EQSEP/es1: PASS " ; " names no check'
 unset VERUS_CRATES
 one FAKE 1 'BAD verus/mutants/FAKE.tsv:1 FAKE/fk1: verus core a fails before it checks anything (the mutant does not build? the kind build counts that): error: verification results:: 1 verified, 1 errors' \
 	'BAD verus/mutants/FAKE.tsv:2 FAKE/fk2: test core fails before it checks anything (the mutant does not build? the kind build counts that): error: verification results:: 1 verified, 1 errors' \
@@ -452,15 +529,30 @@ one FAKE 1 'BAD verus/mutants/FAKE.tsv:1 FAKE/fk1: verus core a fails before it 
 # shellcheck disable=SC2016  # backquotes of the expected text
 one NOLOCK 1 'BAD verus/mutants/NOLOCK.tsv:1 NOLOCK/nl1: build core fails with no `error: could not compile` line (cargo stopped before the compiler?): error: the lock file needs to be updated but --locked was passed to prevent this'
 
-# A stash that fails (here an index git cannot read) is no copy of the
-# working tree: exit 2, not a run of HEAD.
+# An index git cannot read: the files git tracks are not known, exit 2.
 printf 'not an index' > "$tmp/badindex"
 set +e
 got=$(GIT_INDEX_FILE=$tmp/badindex sh "$mut" verus/mutants/SURV.tsv 2>&1)
 rc=$?
 set -e
+[ "$rc" -eq 2 ] || fail "an index git cannot read: got = exit $rc, want = 2: $got"
+printf '%s\n' "$got" | grep -q '^mutants: git ls-files fails, so the files git tracks are not known: ' || fail "an index git cannot read: got = $got"
+# A stash that fails (here a git whose stash refuses) is no copy of the
+# working tree: exit 2, not a run of HEAD.
+mkdir -p "$tmp/nostash"
+realgit=$(command -v git)
+cat > "$tmp/nostash/git" <<EOF
+#!/bin/sh
+[ "\$1" != stash ] || { echo "fatal: no stash here" >&2; exit 128; }
+exec "$realgit" "\$@"
+EOF
+chmod +x "$tmp/nostash/git"
+set +e
+got=$(PATH="$tmp/nostash:$PATH" sh "$mut" verus/mutants/SURV.tsv 2>&1)
+rc=$?
+set -e
 [ "$rc" -eq 2 ] || fail "a failing stash: got = exit $rc, want = 2: $got"
-printf '%s\n' "$got" | grep -q '^mutants: git stash create fails, so the working tree cannot be copied: ' || fail "a failing stash: got = $got"
+printf '%s\n' "$got" | grep -qx 'mutants: git stash create fails, so the working tree cannot be copied: fatal: no stash here' || fail "a failing stash: got = $got"
 
 # A check that fails on the unmutated copy stops the run.
 theorem CONTROL c1
@@ -552,6 +644,19 @@ printf '\n' >> "src/caf$(printf '\303\251').rs"
 commit quoted
 got=$(sh "$mut" --changed "$b2") || fail "--changed, a quoted name: got = exit $?: $got"
 printf '%s\n' "$got" | grep -qx 'D d1 KILLED' || fail "--changed: D (its FILE, a name git quotes, changed) did not run: $got"
+# A FILE renamed away, with rename detection on: the list runs under the
+# old name, and its line is BAD.
+b3=$(git rev-parse HEAD)
+git config diff.renames true
+git mv src/b.rs src/b2.rs
+commit rename
+set +e
+got=$(sh "$mut" --changed "$b3" 2>&1)
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "--changed, a FILE renamed away: got = exit $rc, want = 1: $got"
+printf '%s\n' "$got" | grep -qxF 'BAD verus/mutants/B.tsv:1 B/b1: no file src/b.rs' ||
+	fail "--changed: B (its FILE renamed away) did not run: $got"
 cd "$port"
 
 # Jobs and shards.
