@@ -29,9 +29,13 @@
 #   - an earlier build's clean whole-crate .ll left in the library's out
 #     directory with its fingerprint gone is not scanned either: with
 #     several codegen units and the type Unpin, the run fails, also when
-#     that .ll is dated a minute after the build;
+#     that .ll is dated a day after the build; dated inside the build's
+#     window, beside this build's .rcgu.ll files, it is refused;
 #   - with incremental compilation on in the release profile and several
-#     codegen units, a rerun gives the same verdict;
+#     codegen units, a rerun gives the same verdict; `-C incremental=DIR`
+#     in the caller's flags (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS,
+#     build.rustflags, an @FILE) is refused; the caller's
+#     RUSTC_WORKSPACE_WRAPPER still runs;
 #   - a rerun in the same target directory builds the library again and
 #     gives the same verdict;
 #   - NOALIAS_CARGO_FLAGS reach cargo: from the fixture's parent, with
@@ -334,10 +338,11 @@ run gap 1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/gap-tar
 has gap "$flagged"
 echo "ok an earlier build's IR in an out directory with no fingerprint is not scanned"
 
-# The same with that clean noalias_fx.ll dated a minute ahead (a build
+# The same with that clean noalias_fx.ll dated a day ahead (a build
 # directory restored from a cache, or copied from a machine whose clock
 # runs ahead): it is newer than the stamp made before the build, but
-# also newer than the one made after it, so it is not scanned either.
+# also newer than the one made after it, so it is not scanned either. A
+# day, so that no build is slow enough to bring it inside the window.
 _out=
 for _fp in "$tmp/gap-target/noalias-default/release/build/noalias-fx"/*/fingerprint/lib-noalias_fx; do
   [ -e "$_fp" ] || continue
@@ -346,10 +351,36 @@ for _fp in "$tmp/gap-target/noalias-default/release/build/noalias-fx"/*/fingerpr
 done
 [ -n "$_out" ] || _out=$tmp/gap-target/noalias-default/release/deps
 cp "$tmp/clean.ll" "$_out/noalias_fx.ll"
-touch -d "@$(($(date +%s) + 60))" "$_out/noalias_fx.ll"
+touch -d "@$(($(date +%s) + 86400))" "$_out/noalias_fx.ll"
 run gap-future 1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/gap-target"
 has gap-future "$flagged"
 echo "ok an earlier build's IR dated after the build is not scanned"
+
+# The same with that clean noalias_fx.ll dated inside the build's window
+# (a cache's clock ahead by less than the build takes): a cargo on PATH
+# touches it, then runs cargo, so it is newer than the first stamp and
+# not newer than the second, and timestamps cannot tell it from this
+# build's IR. One build writes a whole-crate .ll or .rcgu.ll files,
+# never both, so with both there the run must refuse, not pass on it.
+_out=
+for _fp in "$tmp/gap-target/noalias-default/release/build/noalias-fx"/*/fingerprint/lib-noalias_fx; do
+  [ -e "$_fp" ] || continue
+  _out=${_fp%/fingerprint/*}/out
+  rm -rf "${_fp%/*}"
+done
+[ -n "$_out" ] || _out=$tmp/gap-target/noalias-default/release/deps
+cp "$tmp/clean.ll" "$_out/noalias_fx.ll"
+mkdir -p "$tmp/touch"
+cat > "$tmp/touch/cargo" <<EOF
+#!/bin/sh
+touch "$_out/noalias_fx.ll"
+exec "$(command -v cargo)" "\$@"
+EOF
+chmod +x "$tmp/touch/cargo"
+run gap-window 1 PATH="$tmp/touch:$PATH" CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/gap-target"
+grep -q "^default: both a whole-crate .ll ($_out/noalias_fx.ll) and per-unit .rcgu.ll files for noalias_fx under " "$tmp/gap-window" \
+  || { cat "$tmp/gap-window" >&2; fail "gap-window: no refusal of a whole-crate .ll beside this build's .rcgu.ll files"; }
+echo "ok an earlier build's IR dated inside the build's window, beside this build's, is refused"
 
 # Incremental compilation on in the profile, with several codegen units:
 # rustc would hard-link a reused unit's .rcgu.ll from its incremental
@@ -363,6 +394,42 @@ run incr-again 1 CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_PROFILE_RELEASE_CO
   NOALIAS_TARGET_DIR="$tmp/incr-target"
 has incr-again "$flagged"
 echo "ok incremental compilation in the profile, and its rerun"
+
+# `-C incremental=DIR` in the caller's flags, which CARGO_INCREMENTAL=0
+# does not take out: rustc would link each reused unit's .rcgu.ll from
+# DIR with its older time, so after an edit only the recompiled units
+# would be scanned. The library's compile is refused, however the flag
+# is written and wherever it comes from (RUSTFLAGS,
+# CARGO_ENCODED_RUSTFLAGS, a configuration's build.rustflags, an @FILE
+# argument file).
+printf '%s\n' -C "incremental=$tmp/inc" > "$tmp/incr-args"
+for _c in "rustflags:-C incremental=$tmp/inc:RUSTFLAGS=-C incremental=$tmp/inc" \
+  "encoded:-Cincremental=$tmp/inc:CARGO_ENCODED_RUSTFLAGS=-Cincremental=$tmp/inc" \
+  "config:--codegen=incremental=$tmp/inc:CARGO_BUILD_RUSTFLAGS=--codegen=incremental=$tmp/inc" \
+  "argfile:-C incremental=$tmp/inc:RUSTFLAGS=@$tmp/incr-args"; do
+  _n=incr-${_c%%:*}
+  _v=${_c#*:}
+  _flag=${_v%%:*}
+  run "$_n" 1 CARGO_PROFILE_RELEASE_CODEGEN_UNITS=4 NOALIAS_TARGET_DIR="$tmp/incr-target" "${_v#*:}"
+  grep -qF "'s rustc gets $_flag (incremental compilation)" "$tmp/$_n" \
+    || { cat "$tmp/$_n" >&2; fail "$_n: the wrapper did not refuse $_flag"; }
+  grep -qF "default: rustc gets $_flag: with incremental compilation" "$tmp/$_n" \
+    || { cat "$tmp/$_n" >&2; fail "$_n: no line naming $_flag"; }
+  ! grep -q '^default: \(ok\|FAIL\)' "$tmp/$_n" || { cat "$tmp/$_n" >&2; fail "$_n: a verdict despite the refusal"; }
+done
+echo "ok -C incremental in the caller's flags is refused (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, build.rustflags, @FILE)"
+
+# The caller's RUSTC_WORKSPACE_WRAPPER still runs, inside noalias.sh's.
+cat > "$tmp/ww" <<EOF
+#!/bin/sh
+echo "\$CARGO_PKG_NAME" >> "$tmp/ww.log"
+exec "\$@"
+EOF
+chmod +x "$tmp/ww"
+run workspace-wrapper 1 RUSTC_WORKSPACE_WRAPPER="$tmp/ww"
+has workspace-wrapper "$flagged"
+grep -qx noalias-fx "$tmp/ww.log" || fail "workspace-wrapper: the caller's RUSTC_WORKSPACE_WRAPPER did not run"
+echo "ok the caller's RUSTC_WORKSPACE_WRAPPER still runs"
 
 # An rlib alone: cargo names the IR noalias_fx-HASH.ll.
 lib no

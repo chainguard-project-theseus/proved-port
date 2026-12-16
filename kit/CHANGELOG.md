@@ -55,10 +55,18 @@ where it reports drift.
   in an out directory with no fingerprint (an interrupted build, or a
   build directory restored from a cache or from a machine whose clock
   runs ahead) cannot decide the verdict; each build takes a second
-  longer. Its builds run with `CARGO_INCREMENTAL=0`, which outranks a
-  profile's `incremental = true`, so every codegen unit's IR is written
-  afresh rather than linked from the incremental cache with an older
-  time.
+  longer. One dated inside the build's window, beside the build's own
+  per-unit `.rcgu.ll` files, is refused (`both a whole-crate .ll ...
+  and per-unit .rcgu.ll files`; remove the build's target directory and
+  run again), since one build writes only one kind. Its builds run with
+  `CARGO_INCREMENTAL=0`, which outranks a profile's
+  `incremental = true`, so every codegen unit's IR is written afresh
+  rather than linked from the incremental cache with an older time. A
+  `-C incremental=DIR` that rustc still gets from RUSTFLAGS,
+  CARGO_ENCODED_RUSTFLAGS or a cargo configuration's rustflags is
+  refused (through a `RUSTC_WORKSPACE_WRAPPER` it copies into the
+  build's target directory, which runs the caller's own one, if any),
+  rather than scanning only the codegen units rustc recompiled.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
   and later pass every rustc themselves,
   `--force-warn=unused_crate_dependencies` (which leaves unsafe_code's

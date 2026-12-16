@@ -30,7 +30,10 @@
 # `readonly` to a `&mut self` that only reads, which the scan would then
 # list as a `&self` (noalias-test shows it). Incremental compilation is
 # off (`CARGO_INCREMENTAL=0`), so the build writes every codegen unit's
-# IR afresh rather than link it from its cache. The IR is
+# IR afresh rather than link it from its cache, and a compile of the
+# library whose rustc still gets `-C incremental=DIR` (from RUSTFLAGS,
+# CARGO_ENCODED_RUSTFLAGS or a cargo configuration's rustflags) is
+# refused. The IR is
 # NOALIAS_CRATE[-HASH].ll (no hash for a cdylib or dylib), or one
 # NOALIAS_CRATE[-HASH].*.rcgu.ll file for each codegen unit when the
 # release profile has more than one, in release/deps, or in
@@ -430,6 +433,63 @@ libdir() {
   esac
   [ -e "${1%/out}/fingerprint/lib-$crate" ]
 }
+# The RUSTC_WORKSPACE_WRAPPER each build runs the library's rustc (and
+# any other member's) through: it refuses a compile whose rustc gets
+# `-C incremental=DIR` (written -Cincremental=, --codegen incremental=
+# or --codegen=incremental=, also in an @FILE argument file), which the
+# caller's flags or cargo configuration can pass and CARGO_INCREMENTAL=0
+# does not take out. It logs the flag to NOALIAS_INCR_LOG and fails the
+# compile; otherwise it runs the caller's RUSTC_WORKSPACE_WRAPPER, if
+# any, as cargo would have. Each build copies it to its target
+# directory and runs it from there: cargo hashes the wrapper's path into
+# the library's unit, so a path new on each run would put each run's
+# outputs in a new build/PACKAGE/HASH.
+inner=${RUSTC_WORKSPACE_WRAPPER-}
+wrapper=$work/rustc-no-incremental
+cat >"$wrapper" <<'WRAPPER'
+#!/bin/sh
+# noalias.sh's RUSTC_WORKSPACE_WRAPPER: cargo runs it as
+# `WRAPPER RUSTC ARGS...` for each workspace member.
+refuse() {
+  echo "$1" >>"$NOALIAS_INCR_LOG"
+  echo "noalias.sh: ${CARGO_PKG_NAME:-a member}'s rustc gets $1 (incremental compilation)" >&2
+  exit 1
+}
+# check ARG: refuse ARG if it turns incremental compilation on. cg is
+# set after a -C or --codegen whose option is the next argument.
+cg=
+check() {
+  if [ -n "$cg" ]; then
+    case $1 in
+      incremental | incremental=*) refuse "$cg $1" ;;
+    esac
+    cg=
+    return
+  fi
+  case $1 in
+    -C | --codegen) cg=$1 ;;
+    -Cincremental | -Cincremental=* | --codegen=incremental | --codegen=incremental=*) refuse "$1" ;;
+  esac
+}
+for a in "$@"; do
+  case $a in
+    @*)
+      # rustc reads an @FILE argument as the arguments FILE holds, one a
+      # line. One it cannot read is refused.
+      [ -f "${a#@}" ] && [ -r "${a#@}" ] || refuse "$a (an argument file noalias.sh cannot read)"
+      while IFS= read -r l || [ -n "$l" ]; do
+        check "${l%"$(printf '\r')"}"
+      done <"${a#@}"
+      ;;
+    *) check "$a" ;;
+  esac
+done
+if [ -n "${NOALIAS_INNER-}" ]; then
+  exec "$NOALIAS_INNER" "$@"
+fi
+exec "$@"
+WRAPPER
+chmod +x "$wrapper"
 for b in $builds; do
   flags=
   eval "flags=\${NOALIAS_FLAGS_$b-}"
@@ -464,7 +524,10 @@ for b in $builds; do
   # there would otherwise outrank this build's .rcgu.ll files; the
   # second stamp keeps out such a file dated after the build (a build
   # directory restored from a cache, or copied from a machine whose
-  # clock runs ahead). test -nt (busybox's, as find -newer) compares
+  # clock runs ahead), and one dated inside the build's window, which
+  # timestamps cannot tell from this build's, is caught below: one build
+  # writes a whole-crate .ll or .rcgu.ll files, never both, so a target
+  # with both is refused. test -nt (busybox's, as find -newer) compares
   # whole seconds, so the build starts a second after the first stamp: a
   # file written before it is never newer than it, one written by the
   # build always is, and none written by the build is newer than the
@@ -474,17 +537,35 @@ for b in $builds; do
   # hard-links a reused codegen unit's .rcgu.ll from its incremental
   # cache, which keeps the cache's older time, so a rerun would find no
   # IR, or only the recompiled units', newer than the first stamp.
+  # CARGO_INCREMENTAL does not reach a `-C incremental=DIR` in the
+  # caller's flags (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, a cargo
+  # configuration's rustflags), which rustc gets all the same, so the
+  # wrapper (above) refuses that compile.
+  mkdir -p "$target"
+  tw=$(cd "$target" && pwd)/noalias-rustc-wrapper
+  cp -f "$wrapper" "$tw"
   : >"$work/stamp"
+  : >"$work/incremental"
   sleep 1
   # shellcheck disable=SC2086 # the flags are word lists
-  CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_TARGET_DIR=$target cargo rustc --release --locked --lib -q ${NOALIAS_CARGO_FLAGS-} $flags -- --emit=llvm-ir -C no-prepopulate-passes -C opt-level=3
+  NOALIAS_INCR_LOG=$work/incremental NOALIAS_INNER=$inner RUSTC_WORKSPACE_WRAPPER=$tw \
+    CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_TARGET_DIR=$target \
+    cargo rustc --release --locked --lib -q ${NOALIAS_CARGO_FLAGS-} $flags -- --emit=llvm-ir -C no-prepopulate-passes -C opt-level=3 || {
+    st=$?
+    if [ -s "$work/incremental" ]; then
+      echo "$b: rustc gets $(sort -u "$work/incremental" | tr '\n' ';' | sed 's/;$//; s/;/; /g'): with incremental compilation rustc links a reused codegen unit's IR from its cache, with the cache's older time, so the scan would miss that unit; take it out of RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or the cargo configuration's rustflags" >&2
+      exit 1
+    fi
+    exit $st
+  }
   : >"$work/built"
   # The IR, for each target the build names (release, or
   # TRIPLE/release), in its deps directory or its library's out
   # directories: CRATE[-HASH].ll, or with several codegen units one
   # CRATE[-HASH].*.rcgu.ll each, chosen for each target on its own,
   # since two targets may differ in codegen units. Only this build's are
-  # taken (newer than the first stamp, not newer than the second).
+  # taken (newer than the first stamp, not newer than the second), and a
+  # target with both kinds among them is refused.
   # Each target is scanned on its own and must pass on its own: its own
   # &mut self witness, its own noundef, since targets may differ in
   # rustflags and cfg. One line of $work/targets per target with IR: its
@@ -503,6 +584,16 @@ for b in $builds; do
         esac
       done
     done
+    # One build writes either one whole-crate .ll or a set of .rcgu.ll
+    # files for a target, never both, so when both are here one kind is
+    # an earlier build's whose time fell inside this build's window (a
+    # build directory restored from a cache, or from a machine whose
+    # clock runs ahead by less than the build took). Which kind cannot be
+    # told, so the run refuses rather than choose.
+    if [ -n "$whole" ] && [ -n "$units" ]; then
+      echo "$b: both a whole-crate .ll ($whole) and per-unit .rcgu.ll files for $crate under $rel: one build writes only one kind, so some are not this build's; remove $target and run again" >&2
+      exit 1
+    fi
     f=${whole:-$units}
     t=${rel#"$target"/}
     t=${t%/release}
