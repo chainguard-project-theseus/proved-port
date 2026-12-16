@@ -94,6 +94,10 @@
 # A setting missing or malformed refuses the run (exit 2) before any
 # build.
 set -eu
+# An exported CDPATH would send a cd of a relative directory (PORT_ROOT,
+# the default target directory) through its entries, and the shell then
+# prints the directory it went to, into a $(cd ... && pwd) as well.
+unset CDPATH
 
 me=noalias.sh
 self_test_only=
@@ -443,11 +447,13 @@ libdir() {
 # The RUSTC_WORKSPACE_WRAPPER each build runs the library's rustc (and
 # any other member's) through: it refuses a compile whose rustc gets
 # `-C incremental=DIR` (written -Cincremental=, --codegen incremental=
-# or --codegen=incremental=, also in an @FILE argument file), which the
-# caller's flags or cargo configuration can pass and CARGO_INCREMENTAL=0
-# does not take out. It logs the flag to NOALIAS_INCR_LOG and fails the
-# compile; otherwise it runs the caller's RUSTC_WORKSPACE_WRAPPER, if
-# any, as cargo would have. Each build copies it to its target
+# or --codegen=incremental=, or grouped after other short options, as
+# -OCincremental= or -gOC incremental=, also in an @FILE argument
+# file), which the caller's flags or cargo configuration can pass and
+# CARGO_INCREMENTAL=0 does not take out. It logs the flag to
+# NOALIAS_INCR_LOG and fails the compile; otherwise it runs the
+# caller's RUSTC_WORKSPACE_WRAPPER, if any, as cargo would have. Each
+# build copies it to its target
 # directory and runs it from there: cargo hashes the wrapper's path into
 # the library's unit, so a path new on each run would put each run's
 # outputs in a new build/PACKAGE/HASH.
@@ -592,12 +598,23 @@ check() {
     case $1 in
       incremental | incremental=*) refuse "$cg $1" ;;
     esac
+    # A cg set by an argument that only ends in C (below) may not have
+    # taken this one as its option, so it is checked as an argument too.
     cg=
-    return
   fi
   case $1 in
     -C | --codegen) cg=$1 ;;
-    -Cincremental | -Cincremental=* | --codegen=incremental | --codegen=incremental=*) refuse "$1" ;;
+    --codegen=incremental | --codegen=incremental=*) refuse "$1" ;;
+    --*) ;;
+    # rustc's option parser takes short options grouped in one argument:
+    # -OCincremental=DIR is -O and -C incremental=DIR, and -gOC takes
+    # the -C's option from the next argument. Any single-dash argument
+    # that ends in Cincremental or holds Cincremental= is refused, and
+    # one that ends in C has its next argument read as a -C option, even
+    # where the C is in the value of an option before it (-LCincremental=
+    # is refused too).
+    -*Cincremental | -*Cincremental=*) refuse "$1" ;;
+    -?*C) cg=$1 ;;
   esac
 }
 for a in "$@"; do

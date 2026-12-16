@@ -38,7 +38,8 @@
 #     build's .rcgu.ll files during the build is refused;
 #   - with incremental compilation on in the release profile and several
 #     codegen units, a rerun gives the same verdict; `-C incremental=DIR`
-#     in the caller's flags (RUSTFLAGS, as -C or --codegen,
+#     in the caller's flags (RUSTFLAGS, as -C or --codegen, or grouped
+#     after other short options, -OCincremental= or -gOC incremental=,
 #     CARGO_ENCODED_RUSTFLAGS, build.rustflags, an @FILE) is refused, as
 #     is an @FILE the wrapper cannot read; the caller's
 #     RUSTC_WORKSPACE_WRAPPER still runs, a relative one (a / or only a
@@ -62,6 +63,8 @@
 #     at mktemp and leaves the directory it runs in as it was;
 #   - a rerun in the same target directory builds the library again and
 #     gives the same verdict;
+#   - an exported CDPATH whose entry holds a directory named target does
+#     not move the default target directory or break the wrapper's path;
 #   - NOALIAS_CARGO_FLAGS reach cargo: from the fixture's parent, with
 #     --manifest-path, the same verdict;
 #   - a library that builds an rlib only (IR named CRATE-HASH.ll);
@@ -75,6 +78,10 @@
 #     a type of the same name in a module, which is not it.
 # Run it from the repository root. It needs cargo and no network.
 set -eu
+# An exported CDPATH would send the cd calls below through its entries
+# (and have the shell print the directory into a $(cd ...)); the CDPATH
+# case passes one to noalias.sh alone.
+unset CDPATH
 
 # The physical path: noalias.sh walks up from it and names it in its
 # refusals, so a TMPDIR through a symlink must not change the paths the
@@ -325,6 +332,21 @@ run unpin-again 1
 has unpin-again "$flagged"
 echo "ok a rerun in the same target directory gives the same verdict"
 
+# An exported CDPATH whose entry holds target/noalias-default: a cd of
+# the default (relative) target directory through it would go there and
+# print it, so the wrapper's path would hold two lines and its cp fail.
+# noalias.sh unsets CDPATH, so the build runs in the fixture's target
+# and the entry's directory stays empty.
+mkdir -p "$tmp/cdpath-dir/target/noalias-default"
+run cdpath 1 CDPATH="$tmp/cdpath-dir"
+has cdpath "$flagged"
+[ -x "$fx/target/noalias-default/noalias-rustc-wrapper" ] \
+  || { cat "$tmp/cdpath" >&2; fail "cdpath: no wrapper in the fixture's target directory"; }
+[ -z "$(ls -A "$tmp/cdpath-dir/target/noalias-default")" ] \
+  || { cat "$tmp/cdpath" >&2; fail "cdpath: the build wrote into CDPATH's target directory"; }
+rm -r "$tmp/cdpath-dir"
+echo "ok an exported CDPATH does not move the target directory or break the wrapper's path"
+
 run opt0 1 CARGO_PROFILE_RELEASE_OPT_LEVEL=0
 has opt0 "$flagged"
 names opt0
@@ -542,10 +564,17 @@ echo "ok incremental compilation in the profile, and its rerun"
 # would be scanned. The library's compile is refused, however the flag
 # is written and wherever it comes from (RUSTFLAGS,
 # CARGO_ENCODED_RUSTFLAGS, a configuration's build.rustflags, an @FILE
-# argument file).
+# argument file). rustc's option parser takes short options grouped in
+# one argument, so -OCincremental=DIR (-O, then -C with the rest of the
+# argument) and -gOC incremental=DIR (-g, -O, then -C with the next
+# argument) are refused too; so is a -C after an argument that only ends
+# in C (-Cmetadata=xC, whose C is in -C's value, not an option).
 printf '%s\n' -C "incremental=$tmp/inc" > "$tmp/incr-args"
 for _c in "rustflags:-C incremental=$tmp/inc:RUSTFLAGS=-C incremental=$tmp/inc" \
   "codegen:--codegen incremental=$tmp/inc:RUSTFLAGS=--codegen incremental=$tmp/inc" \
+  "grouped:-OCincremental=$tmp/inc:RUSTFLAGS=-OCincremental=$tmp/inc" \
+  "grouped-next:-gOC incremental=$tmp/inc:RUSTFLAGS=-gOC incremental=$tmp/inc" \
+  "after-c:-C incremental=$tmp/inc:RUSTFLAGS=-Cmetadata=xC -C incremental=$tmp/inc" \
   "encoded:-Cincremental=$tmp/inc:CARGO_ENCODED_RUSTFLAGS=-Cincremental=$tmp/inc" \
   "config:--codegen=incremental=$tmp/inc:CARGO_BUILD_RUSTFLAGS=--codegen=incremental=$tmp/inc" \
   "argfile:-C incremental=$tmp/inc:RUSTFLAGS=@$tmp/incr-args"; do
@@ -559,7 +588,7 @@ for _c in "rustflags:-C incremental=$tmp/inc:RUSTFLAGS=-C incremental=$tmp/inc" 
     || { cat "$tmp/$_n" >&2; fail "$_n: no line naming $_flag"; }
   ! grep -q '^default: \(ok\|FAIL\)' "$tmp/$_n" || { cat "$tmp/$_n" >&2; fail "$_n: a verdict despite the refusal"; }
 done
-echo "ok -C incremental in the caller's flags is refused (RUSTFLAGS, -C and --codegen, CARGO_ENCODED_RUSTFLAGS, build.rustflags, @FILE)"
+echo "ok -C incremental in the caller's flags is refused (RUSTFLAGS, -C and --codegen, grouped short options, CARGO_ENCODED_RUSTFLAGS, build.rustflags, @FILE)"
 
 # An @FILE argument the wrapper cannot read is refused, since it cannot
 # tell whether the file turns incremental compilation on. The caller's
