@@ -153,7 +153,9 @@
 # does not count (a verus, kani or test check that does not reach the
 # prover or the tests: the mutant does not build; a test check that
 # runs no test; a kani check whose output does not say that it checked
-# its harness alone), an equivalent mutant with nothing to pass, a PASS check that
+# its harness alone), a mutant that sets a key a kani check cannot take
+# in the manifest Kani reads (below), an equivalent mutant with nothing
+# to pass, a PASS check that
 # refuses it (for an equivalent mutant with no PASS, a KILL check of its
 # list), a KILL check that refuses the unmutated copy too, right after
 # it refused the mutant, or gives no answer there, or a MUTANT its
@@ -207,20 +209,32 @@
 #                      KANI_NONE and KANI_JOBS
 #   KANI_ARGS          kani.sh's arguments, as `make kani` passes them
 #
-# A check answers for the crate it names, in its own copy, built in that
-# copy's target directory. The cargo flags a check takes
-# (MUTANTS_CARGO_FLAGS for test and build checks, VERUS_CARGO_FLAGS for
-# verus checks, KANI_FLAGS and KANI_ARGS for kani checks) select no
-# package (-p, also in a cluster such as -vp, --package, --workspace,
-# --all, --exclude), give no --target-dir and no --manifest-path outside
-# the copy (absolute, or with a `..` part); a kani check takes no
-# --harness and no --manifest-path in its flags (KANI_MANIFEST names the
-# manifest), no KANI_MANIFEST outside the copy, and none of the keys
-# package, target-dir and manifest-path in the kani flags of the
-# manifest Kani reads (KANI_MANIFEST, else Cargo.toml). Each is a setting
-# a check cannot take: the run stops before any check, with exit 2,
-# when the kind of check that takes it runs (`--- what the checks take
-# ---` below says why).
+# A check answers for the crate it names, and for the test, module or
+# harness its line names, in its own copy, built in that copy's target
+# directory. No link the tree tracks leads elsewhere from a copy than
+# from the port (one that climbs above the tree's top, or out of it
+# through other links) or into the port's own tree. The cargo flags a
+# check takes (MUTANTS_CARGO_FLAGS for test and build checks,
+# VERUS_CARGO_FLAGS for verus checks, KANI_FLAGS and KANI_ARGS for kani
+# checks) select no package (-p, also in a
+# cluster such as -vp, --package, --workspace, --all, --exclude), give no
+# --target-dir, no --manifest-path outside the copy (absolute, or with a
+# `..` part) and no `--`; MUTANTS_CARGO_FLAGS give no word that is
+# neither an option nor an option's value (cargo test's test name). The
+# Verus flags of a verus check (VERUS_FLAGS) give none of --verify-root,
+# --verify-module, --verify-only-module, --verify-function and
+# --no-verify. A kani check takes no --harness and no --manifest-path in
+# its flags (KANI_MANIFEST names the manifest), no KANI_MANIFEST outside
+# the copy, and none of the keys package, workspace, exclude, target-dir
+# and manifest-path in the kani flags of the manifest Kani reads
+# (KANI_MANIFEST, else Cargo.toml). Each is a setting a check cannot
+# take: the run stops before any check, with exit 2, when the kind of
+# check that takes it runs (`--- what the checks take ---` below says
+# why). A mutant that leaves such a key in that manifest, or leaves it
+# no TOML, is BAD before any of its kani checks runs. Where the
+# environment sets
+# CARGO_BUILD_BUILD_DIR, each copy builds in a build directory of its
+# own instead.
 set -u
 
 usage() {
@@ -1024,35 +1038,84 @@ head="$commit (tree $tree)"
 [ -z "$snap" ] || [ "$snap" = HEAD ] || head="$commit with changes not committed (tree $tree)"
 
 # --- what the checks take ---------------------------------------------------
-# A check answers for the crate it names, in its own copy, built in that
-# copy's target directory (CARGO_TARGET_DIR, which each copy sets). A
-# setting that would have it answer for another crate too, read a tree
-# outside its copy or build where the copies meet stops the run here,
-# before any check, with exit 2; only the settings of the kinds of check
-# that run count. In the cargo flags a check takes (MUTANTS_CARGO_FLAGS
-# for test and build checks, VERUS_CARGO_FLAGS for verus checks,
-# KANI_FLAGS and KANI_ARGS for kani checks): a package selection, which
-# cargo adds to the -p of the named crate, so that a test of the same
-# name in another crate, or its proof, would refuse the mutant in its
-# place (clap reads short flags in a cluster, so also a p in a word such
-# as -vp, before the first j, Z or F, after which the rest of the word is
-# that flag's value); --target-dir,
-# which beats CARGO_TARGET_DIR, so that copies would build in one
-# directory; a --manifest-path that is absolute or has a `..` part, which
-# names a manifest outside the copy, so that the check would read the
-# port's tree and not the mutant. A kani check also takes no --harness
-# there (it runs the harness it names alone), no --manifest-path at all
-# (KANI_MANIFEST names the manifest, and kani.sh passes it), no
-# KANI_MANIFEST outside the copy, and none of the keys package,
-# target-dir and manifest-path in the kani flags of the manifest Kani
-# reads: KANI_MANIFEST, else the Cargo.toml where the check runs. Kani
-# 0.68.0 reads the tables workspace.metadata.kani.flags,
+# A check answers for the crate it names, and for the test, module or
+# harness its line names, in its own copy, built in that copy's target
+# directory (CARGO_TARGET_DIR, which each copy sets). A setting that
+# would have it answer for another crate, test, module or harness too,
+# read a tree outside its copy or build where the copies meet stops the
+# run here, before any check, with exit 2; only the settings of the
+# kinds of check that run in this run (or this shard: the index holds
+# the shard's mutants alone by now) count.
+#
+# The tree first. Each copy holds the links the tree tracks, and no
+# mutant edits one or anything below one (FILE is a tracked file, and
+# git tracks nothing below a link). A link that leads into the tree
+# leads, from a copy, into that copy; one that leads to the same place
+# outside, such as an absolute path elsewhere, reads there what the
+# port's own run reads, the same for each mutant. Two kinds cannot go
+# to a copy. One that leads elsewhere from a copy than from the port (a
+# target that climbs above the tree's top, a `..` part counted from the
+# link's directory, or one that leaves the tree through other links,
+# followed on the disk): its check would read in a copy what the port's
+# run does not. And one that leads into the port's own tree (an
+# absolute path there, also through links outside the tree): a check
+# would read the port's files through it, and not the mutant, by a
+# --manifest-path, a workspace member or a path dependency.
+#
+# In the cargo flags a check takes (MUTANTS_CARGO_FLAGS for test and
+# build checks, VERUS_CARGO_FLAGS for verus checks, KANI_FLAGS and
+# KANI_ARGS for kani checks): a package selection, which cargo adds to
+# the -p of the named crate, so that a test of the same name in another
+# crate, or its proof, would refuse the mutant in its place (clap reads
+# short flags in a cluster, so also a p in a word such as -vp, before
+# the first j, Z or F, after which the rest of the word is that flag's
+# value); --target-dir, which beats CARGO_TARGET_DIR, so that copies
+# would build in one directory (a target-dir in a --config word does
+# not: cargo takes CARGO_TARGET_DIR before any configuration,
+# GlobalContext::target_dir in cargo 0.99.0); a --manifest-path that is
+# absolute or has a `..` part, which names a manifest outside the copy,
+# so that the check would read the port's tree and not the mutant; a
+# `--`, after which cargo hands the words to the program the check runs
+# (the test binary its filter goes to, Verus after the module its line
+# names), so that a test or a module the line does not name would run
+# too. In MUTANTS_CARGO_FLAGS also a word that is neither an option nor
+# the value of one: cargo test takes it as its test name, a second
+# filter beside the line's (cargo check takes none, so the same holds
+# there). The options whose value is the next word are cargo 0.99.0's
+# for test and check: -F, -j and -Z, last in a cluster, and --bench,
+# --bin, --color, --config, --example, --features, --jobs,
+# --message-format, --profile, --target and --test (--package,
+# --exclude, --target-dir and --manifest-path are dealt with above). A
+# word that begins with - is read as an option even there.
+#
+# In the Verus flags of a verus check (VERUS_FLAGS, after the module its
+# line names): --verify-root, --verify-module, --verify-only-module and
+# --verify-function, which add to or narrow what Verus verifies
+# (user_filter.rs at Verus 8bf68ee takes the modules of all of them
+# together), so that another module's failure would read as the
+# mutant's; --no-verify, with which nothing is verified and every
+# mutant survives. Verus reads its options with getopts, which takes
+# whole names alone, as clap does for cargo and Kani (neither infers a
+# long name from its start), so the words compared are the whole ones.
+#
+# A kani check also takes no --harness in its flags (it runs the
+# harness it names alone), no --manifest-path at all (KANI_MANIFEST
+# names the manifest, and kani.sh passes it), no KANI_MANIFEST outside
+# the copy, and none of the keys package, workspace, exclude, target-dir
+# and manifest-path in the kani flags of the manifest Kani reads:
+# KANI_MANIFEST, else the Cargo.toml where the check runs. Kani 0.68.0
+# reads the tables workspace.metadata.kani.flags,
 # package.metadata.kani.flags and kani.flags of that manifest alone
-# (args_toml.rs), and puts them before the command line's: a package
-# there adds a crate to kani.sh's -p, as a target-dir and a
-# manifest-path there beat the copy's. A manifest that cannot be read as
-# TOML stops the run too, since nothing then says what its kani flags
-# hold.
+# (args_toml.rs), and turns each key K into the word --K (with its
+# value after it, or after `=` in the key itself, as clap reads
+# `--package=x`), before the command line's: a package there adds a
+# crate to kani.sh's -p, a workspace or an exclude there selects
+# packages too (clap refuses both beside that -p, so the check would
+# fail on the unmutated copy), and a target-dir and a manifest-path
+# there beat the copy's. A manifest that cannot be read as TOML stops
+# the run too, since nothing then says what its kani flags hold. A
+# mutant may edit that manifest, so each mutant's copy is read again,
+# before any of its kani checks runs (kanimut).
 
 # outside PATH: PATH is absolute or has a `..` part, so it may name a
 # file outside the copy.
@@ -1062,11 +1125,13 @@ outside() {
 	return 1
 }
 
-# flagwhy NAME WORDS [kani]: why the cargo flags WORDS, NAME's value,
-# cannot go to a check, empty when they can; with kani, those of a kani
-# check. The words as run splits them.
+# flagwhy NAME WORDS [MODE]: why the cargo flags WORDS, NAME's value,
+# cannot go to a check, empty when they can; MODE kani: those of a kani
+# check; test: those of a test or build check, where a word that is
+# neither an option nor an option's value is cargo test's test name.
+# The words as run splits them.
 flagwhy() {
-	_n=$1 _k=${3:-} _mp=
+	_n=$1 _k=${3:-} _mp='' _v=''
 	set -f
 	# shellcheck disable=SC2086
 	set -- $2
@@ -1078,7 +1143,15 @@ flagwhy() {
 			echo "$_n gives --manifest-path $_w, a manifest outside the copy: the check would read the port's tree, not the mutant"
 			return
 		fi
+		if [ -n "$_v" ]; then
+			_v=
+			case $_w in -*) ;; *) continue ;; esac
+		fi
 		case $_w in
+		--)
+			echo "$_n gives --, after which cargo hands the words to the program the check runs: a check runs the test or the module its line names alone, and another's refusal would read as the mutant's"
+			return
+			;;
 		--package | --package=* | --workspace | --all | --exclude | --exclude=*)
 			echo "$_n selects packages ($_w): a check runs the crate it names alone, and another crate's refusal would read as the mutant's"
 			return
@@ -1088,12 +1161,12 @@ flagwhy() {
 			return
 			;;
 		--harness | --harness=*)
-			[ -n "$_k" ] || continue
+			[ "$_k" = kani ] || continue
 			echo "$_n names a harness ($_w): a kani check runs the harness it names alone"
 			return
 			;;
 		--manifest-path | --manifest-path=*)
-			if [ -n "$_k" ]; then
+			if [ "$_k" = kani ]; then
 				echo "$_n gives a manifest ($_w): KANI_MANIFEST names the manifest of a kani check"
 				return
 			fi
@@ -1106,6 +1179,9 @@ flagwhy() {
 			*) _mp=1 ;;
 			esac
 			;;
+		--bench | --bin | --color | --config | --example | --features | --jobs | --message-format | --profile | --target | --test)
+			_v=1
+			;;
 		--*) ;;
 		-?*)
 			# The short flags up to the first one that takes a value.
@@ -1116,16 +1192,102 @@ flagwhy() {
 				echo "$_n selects packages ($_w): a check runs the crate it names alone, and another crate's refusal would read as the mutant's"
 				return
 				;;
+			[jZF]) _v=1 ;;
 			esac
+			;;
+		*)
+			[ "$_k" = test ] || continue
+			echo "$_n gives $_w, a word that is neither an option nor an option's value, which cargo test takes as a test name: a test check runs the tests its line names alone, and another test's refusal would read as the mutant's"
+			return
 			;;
 		esac
 	done
 }
 
+# verusflagwhy WORDS: why the Verus flags WORDS (VERUS_FLAGS) cannot go
+# to a verus check, empty when they can. The words as run splits them.
+verusflagwhy() {
+	set -f
+	# shellcheck disable=SC2086
+	set -- $1
+	set +f
+	for _w in "$@"; do
+		case $_w in
+		--verify-root | --verify-module | --verify-module=* | --verify-only-module | --verify-only-module=* | --verify-function | --verify-function=*)
+			echo "VERUS_FLAGS selects what Verus verifies (${_w%%=*}): a verus check verifies the module its line names, and another module's failure would read as the mutant's"
+			return
+			;;
+		--no-verify)
+			echo "VERUS_FLAGS gives --no-verify: a verus check would verify nothing, and every mutant would survive it"
+			return
+			;;
+		esac
+	done
+}
+
+# resolved LINK TARGET: where LINK, a link to TARGET, ends on the disk,
+# followed through every link (readlink -f); for one whose end is not
+# there, the directory its target names, followed; fails when that is
+# not there either.
+resolved() {
+	readlink -f "$1" 2> /dev/null && return
+	case $2 in
+	/*) _rd=$(dirname "$2") ;;
+	*) _rd=$(dirname "$1")/$(dirname "$2") ;;
+	esac
+	(cd -P "$_rd" 2> /dev/null && pwd -P)
+}
+
+# linkwhy: why the links the tree tracks cannot go to a copy, empty when
+# they can (`--- what the checks take ---` above): the first one whose
+# target climbs above the tree's top (counted from its directory), that
+# ends, followed from the unmutated copy, outside that copy and
+# elsewhere than from the port, or that ends in the port's own tree. A
+# link that ends nowhere from the copy reads nothing there, and nothing
+# is written through it. The links as others lists them for the
+# unmutated copy (`l ./PATH<US>TARGET`, sorted).
+linkwhy() {
+	_lw="a check would read in a copy what the port's own run does not"
+	_far=$(LC_ALL=C awk -F "$us" '
+		$2 !~ /^\// {
+			p = substr($1, 5)
+			d = split(p, a, "/") - 1
+			n = split($2, b, "/")
+			for (i = 1; i <= n; i++) {
+				if (b[i] == "..") {
+					if (--d < 0) { print p " -> " $2; exit }
+				} else if (b[i] != "." && b[i] != "") d++
+			}
+		}' "$tmp/pristine.links")
+	if [ -n "$_far" ]; then
+		echo "the tree tracks a link that leads elsewhere from a copy than from the port ($_far): $_lw"
+		return
+	fi
+	_top=$(cd -P "$tmp/pristine" && pwd -P) || return
+	_port=$(pwd -P)
+	while IFS="$us" read -r _p _t; do
+		_p=${_p#l ./}
+		_r=$(resolved "$tmp/pristine/$_p" "$_t") || continue
+		case $_r/ in
+		"$_top"/*) continue ;;
+		"$_port"/*)
+			echo "the tree tracks a link into the port's own tree ($_p -> $_t): a check that reads through it reads the port's files, not the mutant"
+			return
+			;;
+		esac
+		if [ "$_r" != "$(resolved "$_port/$_p" "$_t")" ]; then
+			echo "the tree tracks a link that leads elsewhere from a copy than from the port ($_p -> $_t): $_lw"
+			return
+		fi
+	done < "$tmp/pristine.links"
+}
+
 # kaniflags MANIFEST: exit 1, printing `line N sets KEY`, when MANIFEST
-# sets package, target-dir or manifest-path in a table of kani flags
-# Kani reads, in any form TOML has (a table header, dotted or quoted
-# keys, an inline table); exit 2, printing `line N: WHAT`, when it cannot
+# sets package, workspace, exclude, target-dir or manifest-path in a
+# table of kani flags Kani reads, in any form TOML has (a table header,
+# dotted or quoted keys, an inline table, a key that carries its value
+# after `=`, as `"package=x"`, which Kani makes the word --package=x);
+# exit 2, printing `line N: WHAT`, when it cannot
 # be read as TOML; 0 otherwise. A reader of TOML's syntax and no more:
 # headers, keys, strings of each kind (a key's escapes decoded),
 # arrays, inline tables, comments, other values up to their end. A quoted
@@ -1134,7 +1296,7 @@ kaniflags() {
 	LC_ALL=C awk -v q="'" -v bq='`' '
 	function fail(m) { printf "line %d: %s\n", ln, m; exit 2 }
 	function chk(k) {
-		if (k ~ /^(workspace\.metadata\.kani|package\.metadata\.kani|kani)\.flags\.(package|target-dir|manifest-path)(\.|\[|$)/) {
+		if (k ~ /^(workspace\.metadata\.kani|package\.metadata\.kani|kani)\.flags\.(package|workspace|exclude|target-dir|manifest-path)(\.|\[|=|$)/) {
 			printf "line %d sets %s\n", ln, k
 			exit 1
 		}
@@ -1338,18 +1500,22 @@ takes() {
 	return 1
 }
 
+# km: the manifest Kani reads, where a kani check runs.
+km=${KANI_MANIFEST:-Cargo.toml}
+kmwhy="among the kani flags Kani puts before kani.sh's: a kani check takes no package selection (package, workspace, exclude: it runs the harness of the crate it names alone), target-dir or manifest-path (it runs in its copy, built in that copy's directory) from them"
 kinds=
 if [ "$nidx" -gt 0 ]; then
 	kinds=$(while IFS="$us" read -r _ _ _ _ ckill cpass _; do
 		case $ckill in equivalent:*) ;; *) printf '%s\n' "$ckill" ;; esac
 		[ -z "$cpass" ] || passes "$cpass"
 	done < "$tmp/index" | awk '{ print $1 }' | sort -u | tr '\n' ' ')
-	w=
-	if takes test || takes build; then
-		w=$(flagwhy MUTANTS_CARGO_FLAGS "${MUTANTS_CARGO_FLAGS:-}")
+	w=$(linkwhy)
+	if [ -z "$w" ] && { takes test || takes build; }; then
+		w=$(flagwhy MUTANTS_CARGO_FLAGS "${MUTANTS_CARGO_FLAGS:-}" test)
 	fi
 	if [ -z "$w" ] && takes verus; then
 		w=$(flagwhy VERUS_CARGO_FLAGS "${VERUS_CARGO_FLAGS:-}")
+		[ -n "$w" ] || w=$(verusflagwhy "${VERUS_FLAGS:-}")
 	fi
 	if [ -z "$w" ] && takes kani; then
 		w=$(flagwhy KANI_FLAGS "${KANI_FLAGS:-}" kani)
@@ -1357,18 +1523,36 @@ if [ "$nidx" -gt 0 ]; then
 		if [ -z "$w" ] && outside "${KANI_MANIFEST:-}"; then
 			w="KANI_MANIFEST names a manifest outside the copy ($KANI_MANIFEST): a kani check would read the port's tree, not the mutant"
 		fi
-		km=${KANI_MANIFEST:-Cargo.toml}
 		if [ -z "$w" ] && [ -f "$tmp/pristine/$km" ]; then
 			hit=$(kaniflags "$tmp/pristine/$km")
 			case $? in
 			0) ;;
-			1) w="$km, $hit, among the kani flags Kani puts before kani.sh's: a kani check takes no package (it runs the harness of the crate it names alone), target-dir or manifest-path (it runs in its copy, built in that copy's directory) from them" ;;
+			1) w="$km, $hit, $kmwhy" ;;
 			*) w="cannot read $km as TOML, so what its kani flags select is not known: $hit" ;;
 			esac
 		fi
 	fi
 	[ -z "$w" ] || { echo "mutants: $w" >&2; exit 2; }
 fi
+
+# kanimut TREE KILL PASS: why the kani checks of a mutant, its KILL check
+# and its PASS checks, cannot run on it in TREE, empty when they can (or
+# when it has none): the manifest Kani reads, as the mutant left it, sets
+# a key a kani check cannot take among its kani flags, or cannot be read
+# as TOML (`--- what the checks take ---` above).
+kanimut() {
+	{
+		printf '%s\n' "$2"
+		[ -z "$3" ] || passes "$3"
+	} | grep -q '^kani ' || return 0
+	[ -f "$1/$km" ] || return 0
+	_h=$(kaniflags "$1/$km")
+	case $? in
+	0) ;;
+	1) echo "$km, as the mutant leaves it, $_h, $kmwhy" ;;
+	*) echo "cannot read $km as TOML as the mutant leaves it, so what its kani flags select is not known: $_h" ;;
+	esac
+}
 
 # copy J: the Jth copy's directory, made on first use.
 copy() {
@@ -1394,6 +1578,10 @@ control() {
 	_on="the unmutated copy"
 	[ "$jobs" -eq 1 ] || _on="the unmutated copy of job $_j"
 	_c=$(copy "$_j") || { echo "mutants: cannot copy the tree" >&2; exit 2; }
+	# A build directory of the copy's own, where the environment names
+	# one: cargo would put every copy's intermediate files there, under
+	# one lock (CARGO_BUILD_BUILD_DIR, build.build-dir in cargo 0.99.0).
+	[ -z "${CARGO_BUILD_BUILD_DIR:-}" ] || export CARGO_BUILD_BUILD_DIR="$_c/build"
 	while IFS="$us" read -r _ _ _ _ ckill cpass _; do
 		case $ckill in equivalent:*) ;; *) printf '%s\n' "$ckill" ;; esac
 		[ -z "$cpass" ] || passes "$cpass"
@@ -1501,12 +1689,15 @@ worker() {
 	_j=$1
 	_c=$(copy "$_j") || { echo "FATAL${tab}cannot copy the tree" >> "$tmp/results.$_j"; return; }
 	export CARGO_TARGET_DIR="$_c/target"
+	[ -z "${CARGO_BUILD_BUILD_DIR:-}" ] || export CARGO_BUILD_BUILD_DIR="$_c/build"
 	while IFS="$us" read -r k id mut where kill pass src; do
 		out='' _n=0
 		if ! msg=$(mutate "$_c/tree" "$k" "$_c/state"); then
 			out="BAD${tab}BAD $where $id/$mut: $msg"
 		else
-			if [ -n "$pass" ]; then
+			msg=$(kanimut "$_c/tree" "$kill" "$pass")
+			[ -z "$msg" ] || out="BAD${tab}BAD $where $id/$mut: $msg"
+			if [ -z "$out" ] && [ -n "$pass" ]; then
 				passes "$pass" > "$_c/state/passes"
 				while IFS= read -r p; do
 					fresh || return

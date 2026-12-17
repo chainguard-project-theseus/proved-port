@@ -95,18 +95,33 @@
 #   - a setting a check cannot take exits 2 before any check, naming it,
 #     when a check of the kind that takes it runs (as a KILL or a PASS
 #     check): a package selection (-p, -vp, --package=, --workspace,
-#     --all, --exclude), a --target-dir, or a --manifest-path outside the
-#     copy, in MUTANTS_CARGO_FLAGS, VERUS_CARGO_FLAGS, KANI_FLAGS or
-#     KANI_ARGS; a --harness or any --manifest-path in the last two; a
-#     KANI_MANIFEST outside the copy; package, target-dir or
-#     manifest-path in the kani flags of the manifest Kani reads (a
-#     [table], an inline table over lines, dotted and quoted keys, an
-#     escape in a key, a spaced header, CRLF lines, the manifest
-#     KANI_MANIFEST names); a manifest that is not TOML. A
-#     --manifest-path inside the copy, other flags, the settings of a
-#     kind that does not run, and a manifest whose words only look so (a
-#     dependency renamed with package, kani flags of other keys, the
-#     words in comments, strings and arrays) run;
+#     --all, --exclude), a --target-dir, a --manifest-path outside the
+#     copy, or a `--`, in MUTANTS_CARGO_FLAGS, VERUS_CARGO_FLAGS,
+#     KANI_FLAGS or KANI_ARGS; a word in MUTANTS_CARGO_FLAGS that is
+#     neither an option nor an option's value (after a flag, after an
+#     option's value); a Verus selection in VERUS_FLAGS
+#     (--verify-only-module, --verify-module=, --verify-function,
+#     --verify-root) and --no-verify; a --harness or any --manifest-path
+#     in KANI_FLAGS and KANI_ARGS; a KANI_MANIFEST outside the copy;
+#     package, workspace, exclude, target-dir or manifest-path in the
+#     kani flags of the manifest Kani reads (a [table], an inline table
+#     over lines, dotted and quoted keys, an escape in a key, a key that
+#     carries its value after `=`, a spaced header, CRLF lines, the
+#     manifest KANI_MANIFEST names); a manifest that is not TOML. A
+#     --manifest-path inside the copy, other flags and options with
+#     their values, the settings of a kind that does not run, and a
+#     manifest whose words only look so (a dependency renamed with
+#     package, kani flags of other keys, the words in comments, strings
+#     and arrays) run;
+#   - a mutant that sets such a key in the manifest, as it leaves it, is
+#     BAD before its kani check runs;
+#   - a tracked link into the port's own tree (also through a link
+#     outside it), or one that leads elsewhere from a copy than from the
+#     port (climbing above the tree's top, or out of it through another
+#     link), exits 2 before any check; links into the tree, links that
+#     lead nowhere, and links to the same place outside from both run;
+#   - with CARGO_BUILD_BUILD_DIR set, each copy's checks build in a
+#     build directory of its own, with one job and with two;
 #   - usage and settings errors exit 2.
 # No Verus, Kani or cargo runs. Run it from the repository root; it needs
 # git and setsid.
@@ -177,6 +192,7 @@ EOF
 cat > "$tmp/bin/cargo" <<'EOF'
 #!/bin/sh
 echo "cargo $* CARGO_TARGET_DIR=${CARGO_TARGET_DIR-}" >> "$STUB_LOG"
+[ -z "${CARGO_BUILD_BUILD_DIR-}" ] || echo "build-dir $CARGO_BUILD_BUILD_DIR" >> "$STUB_LOG"
 case "$*" in *' -p broken'*) echo "error: broken crate"; exit 1 ;; esac
 if grep -rq HANG src; then sleep 30; fi
 if grep -rq STUBBORN src; then
@@ -236,7 +252,7 @@ export PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log"
 mut=$tmp/make/mutants.sh
 unset MUTANTS_DIR MUTANTS_THEOREMS MUTANTS_JOBS MUTANTS_SHARD MUTANTS_SHARDS MUTANTS_TIMEOUT \
 	MUTANTS_KEEP MUTANTS_CARGO_FLAGS VERUS_CARGO_FLAGS VERUS_FLAGS VERUS_THREADS \
-	KANI_FLAGS KANI_ARGS KANI_MANIFEST 2>/dev/null || true
+	KANI_FLAGS KANI_ARGS KANI_MANIFEST CARGO_BUILD_BUILD_DIR 2>/dev/null || true
 export MUTANTS_WORK="$tmp"
 
 # The scratch port.
@@ -1116,6 +1132,77 @@ takesnot "an absolute KANI_MANIFEST" FLAGK "mutants: KANI_MANIFEST names a manif
 takesnot "a KANI_MANIFEST with .." FLAGK "mutants: KANI_MANIFEST names a manifest outside the copy (../Cargo.toml): a kani check would read the port's tree, not the mutant" KANI_MANIFEST=../Cargo.toml
 takes "KANI_ARGS with test checks alone" FLAGT 'FLAGT ft1 KILLED' KANI_ARGS='-p helper' KANI_FLAGS='--target-dir t'
 takes "KANI_FLAGS that select nothing" FLAGK 'FLAGK fk1 KILLED' KANI_FLAGS='-Z unstable-options --ignore-global-asm'
+dash="after which cargo hands the words to the program the check runs: a check runs the test or the module its line names alone, and another's refusal would read as the mutant's"
+takesnot "-- in MUTANTS_CARGO_FLAGS" FLAGT "mutants: MUTANTS_CARGO_FLAGS gives --, $dash" MUTANTS_CARGO_FLAGS='--features x -- --exact'
+takesnot "-- in VERUS_CARGO_FLAGS" FLAGV "mutants: VERUS_CARGO_FLAGS gives --, $dash" VERUS_CARGO_FLAGS='-- --verify-only-module b'
+name="a word that is neither an option nor an option's value, which cargo test takes as a test name: a test check runs the tests its line names alone, and another test's refusal would read as the mutant's"
+takesnot "a test name after an option's value in MUTANTS_CARGO_FLAGS" FLAGT "mutants: MUTANTS_CARGO_FLAGS gives other, $name" MUTANTS_CARGO_FLAGS='--features x other'
+takesnot "a test name after a flag in MUTANTS_CARGO_FLAGS" FLAGT "mutants: MUTANTS_CARGO_FLAGS gives other, $name" MUTANTS_CARGO_FLAGS='--release other'
+takes "options and their values in MUTANTS_CARGO_FLAGS" FLAGT 'FLAGT ft1 KILLED' MUTANTS_CARGO_FLAGS='--features x -F y -j 2 --profile dev --target x86_64-unknown-linux-gnu --config build.jobs=2 -Z unstable-options --release'
+grep -q -- '--features x -F y -j 2 --profile dev --target x86_64-unknown-linux-gnu --config build.jobs=2 -Z unstable-options --release' "$STUB_LOG" ||
+	fail "MUTANTS_CARGO_FLAGS with values: not passed to cargo: $(cat "$STUB_LOG")"
+vsel="a verus check verifies the module its line names, and another module's failure would read as the mutant's"
+takesnot "--verify-only-module in VERUS_FLAGS" FLAGV "mutants: VERUS_FLAGS selects what Verus verifies (--verify-only-module): $vsel" VERUS_FLAGS='--rlimit 30 --verify-only-module semantics'
+takesnot "--verify-module= in VERUS_FLAGS" FLAGV "mutants: VERUS_FLAGS selects what Verus verifies (--verify-module): $vsel" VERUS_FLAGS='--verify-module=semantics'
+takesnot "--verify-function in VERUS_FLAGS" FLAGV "mutants: VERUS_FLAGS selects what Verus verifies (--verify-function): $vsel" VERUS_FLAGS='--verify-function f'
+takesnot "--verify-root in VERUS_FLAGS" FLAGV "mutants: VERUS_FLAGS selects what Verus verifies (--verify-root): $vsel" VERUS_FLAGS='--verify-root'
+takesnot "--no-verify in VERUS_FLAGS" FLAGV "mutants: VERUS_FLAGS gives --no-verify: a verus check would verify nothing, and every mutant would survive it" VERUS_FLAGS='--no-verify'
+takes "VERUS_FLAGS that select nothing" FLAGV 'FLAGV fv1 KILLED' VERUS_FLAGS='--rlimit 30 --expand-errors'
+takes "VERUS_FLAGS with test checks alone" FLAGT 'FLAGT ft1 KILLED' VERUS_FLAGS='--verify-only-module b --no-verify'
+# A build directory the environment sets for all: each copy builds in
+# one of its own.
+takes "CARGO_BUILD_BUILD_DIR" FLAGT 'FLAGT ft1 KILLED' CARGO_BUILD_BUILD_DIR="$tmp/sharedb"
+grep -q '^build-dir .*/copy1/build$' "$STUB_LOG" || fail "CARGO_BUILD_BUILD_DIR: no check built in its copy's own build directory: $(cat "$STUB_LOG")"
+if grep '^build-dir ' "$STUB_LOG" | grep -qv '/copy1/build$'; then
+	fail "CARGO_BUILD_BUILD_DIR: a check built in another build directory: $(cat "$STUB_LOG")"
+fi
+# Two jobs: each copy's control and its worker run apart from the
+# runner's own shell, and the checks of both build in that copy's own.
+: > "$STUB_LOG"
+got=$(MUTANTS_JOBS=2 CARGO_BUILD_BUILD_DIR="$tmp/sharedb" sh "$mut" verus/mutants/GOOD.tsv 2>&1) ||
+	fail "CARGO_BUILD_BUILD_DIR, two jobs: got = exit $?, want = 0: $got"
+for c in 1 2; do
+	grep -q "^build-dir .*/copy$c/build\$" "$STUB_LOG" ||
+		fail "CARGO_BUILD_BUILD_DIR, two jobs: no check built in copy $c's own build directory: $(cat "$STUB_LOG")"
+done
+if grep '^build-dir ' "$STUB_LOG" | grep -qv '/copy[12]/build$'; then
+	fail "CARGO_BUILD_BUILD_DIR, two jobs: a check built in another build directory: $(cat "$STUB_LOG")"
+fi
+
+# Links the tree tracks: one that leads elsewhere from a copy than from
+# the port, or into the port's own tree, stops the run; one that leads
+# into the tree, nowhere, or to the same place outside it from both (as
+# nest and data/out.rs do in every run here) does not.
+lwhy="a check would read in a copy what the port's own run does not"
+lport="a check that reads through it reads the port's files, not the mutant"
+ln -s "$port/src" crate-link
+git add crate-link
+takesnot "a tracked link into the port's tree" FLAGT "mutants: the tree tracks a link into the port's own tree (crate-link -> $port/src): $lport" MUTANTS_CARGO_FLAGS='--manifest-path crate-link/Cargo.toml'
+git rm -qf crate-link
+ln -s "$port/src/a.rs" "$tmp/hop"
+ln -s "$tmp/hop" via.rs
+git add via.rs
+takesnot "a tracked link into the port's tree through a link outside it" FLAGT "mutants: the tree tracks a link into the port's own tree (via.rs -> $tmp/hop): $lport"
+git rm -qf via.rs
+mkdir deep
+ln -s ../../x deep/up
+git add deep/up
+takesnot "a tracked link that climbs above the tree's top" FLAGT "mutants: the tree tracks a link that leads elsewhere from a copy than from the port (deep/up -> ../../x): $lwhy"
+git rm -qf deep/up
+mkdir -p deep/e
+ln -s ../../src deep/e/c
+ln -s deep/e/c/../.. above
+git add deep/e/c above
+takesnot "a tracked link that leaves the tree through another" FLAGT "mutants: the tree tracks a link that leads elsewhere from a copy than from the port (above -> deep/e/c/../..): $lwhy"
+git rm -qf deep/e/c above
+mkdir -p fuzz
+ln -s src inner
+ln -s dict/xml.dict fuzz/x.dict
+ln -s "$tmp/none/x" gone
+git add inner fuzz/x.dict gone
+takes "tracked links into the tree, and ones that lead nowhere" FLAGT 'FLAGT ft1 KILLED'
+git rm -qf inner fuzz/x.dict gone
+[ -z "$(git status --porcelain -uno)" ] || fail "links: the port's tree changed: $(git status --porcelain -uno)"
 
 # The kani flags of the manifest Kani reads, on a port with one:
 # package, target-dir and manifest-path in them stop the run, in each
@@ -1128,6 +1215,9 @@ theorem KM km1
 row KM km1 src/a.rs 'fn one' 'fn one /* BROKEN_KANI */' 'kani core check_one'
 theorem KT kt1
 row KT kt1 src/a.rs '    1' '    1 // BROKEN_TEST' 'test core'
+theorem KB kb1
+row KB kb1 src/a.rs 'fn one' 'fn one /* BROKEN_KANI */' 'kani core check_one'
+row KB kb1 Cargo.toml 'default-unwind = "8"' 'package = "ky"' ''
 printf '[package]\nname = "core"\n' > Cargo.toml
 printf '[package]\nname = "sub"\n' > sub/Cargo.toml
 git init -q .
@@ -1137,7 +1227,7 @@ commit base
 # manifest WHAT TEXT: Cargo.toml as printf writes TEXT.
 # shellcheck disable=SC2059  # TEXT is the format
 manifest() { printf "$2" > Cargo.toml; }
-flags="among the kani flags Kani puts before kani.sh's: a kani check takes no package (it runs the harness of the crate it names alone), target-dir or manifest-path (it runs in its copy, built in that copy's directory) from them"
+flags="among the kani flags Kani puts before kani.sh's: a kani check takes no package selection (package, workspace, exclude: it runs the harness of the crate it names alone), target-dir or manifest-path (it runs in its copy, built in that copy's directory) from them"
 manifest a '[package]\nname = "core"\n\n[workspace.metadata.kani.flags]\npackage = "ky"\n'
 takesnot "package under [workspace.metadata.kani.flags]" KM "mutants: Cargo.toml, line 5 sets workspace.metadata.kani.flags.package, $flags"
 manifest b '[workspace.metadata.kani]\nflags = { default-unwind = "8", package = ["ky"] }\n'
@@ -1154,6 +1244,19 @@ manifest g '[package]\nname = "core\n'
 takesnot "a manifest that is not TOML" KM "mutants: cannot read Cargo.toml as TOML, so what its kani flags select is not known: line 2: a line break in a one-line string"
 manifest h '[package]\nname = "core"\n[dependencies]\nfoo = { package = "bar", version = "1" }\n[lints.rust]\nunexpected_cfgs = { level = "warn", check-cfg = ['"'"'cfg(kani)'"'"'] }\n[workspace.metadata.kani.flags]\ndefault-unwind = "8"\n# package = "ky"\ncbmc-args = ["package = ky", "--x"]\nnote = """\npackage = "ky"\n"""\n[[bin]]\nname = "b"\n"kani.flags.package" = 1\n'
 takes "a manifest whose words only look so" KM 'KM km1 KILLED'
+manifest j '[workspace.metadata.kani.flags]\n"package=ky" = true\n'
+takesnot "a key that carries its value after =" KM "mutants: Cargo.toml, line 2 sets workspace.metadata.kani.flags.package=ky, $flags"
+manifest k '[kani.flags]\nworkspace = true\n'
+takesnot "workspace in the kani flags" KM "mutants: Cargo.toml, line 2 sets kani.flags.workspace, $flags"
+manifest l '[package.metadata.kani]\nflags.exclude = ["x"]\n'
+takesnot "exclude in the kani flags" KM "mutants: Cargo.toml, line 2 sets package.metadata.kani.flags.exclude, $flags"
+# A mutant that sets such a key, in its manifest as it leaves it: BAD,
+# before its kani check runs (the two runs of that check are the
+# unmutated copy's).
+manifest m '[package]\nname = "core"\n[workspace.metadata.kani.flags]\ndefault-unwind = "8"\n'
+: > "$STUB_LOG"
+one KB 1 "BAD verus/mutants/KB.tsv:1 KB/kb1: Cargo.toml, as the mutant leaves it, line 4 sets workspace.metadata.kani.flags.package, $flags"
+[ "$(grep -c '^kani.sh ' "$STUB_LOG")" -eq 2 ] || fail "KB: a kani check ran on the mutant: $(cat "$STUB_LOG")"
 manifest i '[package]\nname = "core"\n'
 printf '[package]\nname = "sub"\n[package.metadata.kani.flags]\ntarget-dir = "t"\n' > sub/Cargo.toml
 takesnot "target-dir in the manifest KANI_MANIFEST names" KM "mutants: sub/Cargo.toml, line 4 sets package.metadata.kani.flags.target-dir, $flags" KANI_MANIFEST=sub/Cargo.toml

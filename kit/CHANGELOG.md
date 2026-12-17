@@ -88,22 +88,35 @@ where it reports drift.
   adds a harness, a package selection there that checks another crate's
   harness of that name too, or KANI_ARGS that print no such line
   (`--quiet`, `--log-file`), make the mutant BAD and stop the control.
-  A check answers for the crate it names, in its own copy, built in that
-  copy's target directory: the run stops with exit 2 before any check
-  on a setting that would have it answer for another crate too, read a
-  tree outside its copy or build where the copies meet, when a check of
-  the kind that takes the setting runs. That is a package selection
-  (`-p`, also in a cluster such as `-vp`, `--package`, `--workspace`,
-  `--all`, `--exclude`), a `--target-dir`, or a `--manifest-path` that
-  is absolute or has a `..` part, in `MUTANTS_CARGO_FLAGS` (test and
-  build checks), `VERUS_CARGO_FLAGS` (verus checks), `KANI_FLAGS` or
-  `KANI_ARGS` (kani checks); for kani checks also a `--harness` or any
-  `--manifest-path` there, a `KANI_MANIFEST` outside the copy, and
-  `package`, `target-dir` or `manifest-path` in the kani flags
-  (`workspace.metadata.kani.flags`, `package.metadata.kani.flags`,
-  `kani.flags`, in any form TOML writes them) of the manifest Kani
-  reads, `KANI_MANIFEST` or else `Cargo.toml`, which Kani puts before
-  kani.sh's flags; a manifest it cannot read as TOML stops it too.
+  A check answers for the crate it names, and for the test, module or
+  harness its line names, in its own copy, built in that copy's target
+  directory: the run stops with exit 2 before any check on a setting
+  that would have it answer for another crate, test, module or harness
+  too, read a tree outside its copy or build where the copies meet,
+  when a check of the kind that takes the setting runs. That is a
+  tracked link that leads into the port's own tree (also through links
+  outside it), or elsewhere from a copy than from the port (a target
+  that climbs above the tree's top, or leaves it through other links);
+  a package selection (`-p`, also in a cluster such as `-vp`,
+  `--package`, `--workspace`, `--all`, `--exclude`), a `--target-dir`,
+  a `--manifest-path` that is absolute or has a `..` part, or a `--`,
+  in `MUTANTS_CARGO_FLAGS` (test and build checks), `VERUS_CARGO_FLAGS`
+  (verus checks), `KANI_FLAGS` or `KANI_ARGS` (kani checks); a word in
+  `MUTANTS_CARGO_FLAGS` that is neither an option nor an option's
+  value, which `cargo test` would take as a test name; `--verify-root`,
+  `--verify-module`, `--verify-only-module`, `--verify-function` or
+  `--no-verify` in `VERUS_FLAGS`; for kani checks also a `--harness` or
+  any `--manifest-path` in their flags, a `KANI_MANIFEST` outside the
+  copy, and `package`, `workspace`, `exclude`, `target-dir` or
+  `manifest-path` in the kani flags (`workspace.metadata.kani.flags`,
+  `package.metadata.kani.flags`, `kani.flags`, in any form TOML writes
+  them, also as a key that carries its value after `=`, such as
+  `"package=x"`) of the manifest Kani reads, `KANI_MANIFEST` or else
+  `Cargo.toml`, which Kani puts before kani.sh's flags; a manifest it
+  cannot read as TOML stops it too. A mutant that leaves such a key in
+  that manifest, or one that is not TOML, is BAD before any of its kani
+  checks runs. Where the environment sets `CARGO_BUILD_BUILD_DIR`, each
+  copy builds in a build directory of its own.
   It needs git and setsid. It prints `KILLED`, `SURVIVED`,
   `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
   mutant and outcome, and a summary naming the commit and tree, and
@@ -213,7 +226,11 @@ where it reports drift.
    `make verus` needs `--workspace` or `--target-dir` in
    `VERUS_CARGO_FLAGS` runs the mutants with `VERUS_CARGO_FLAGS` given
    without it on the command line; a port whose manifest sets `package`
-   in its kani flags names those crates in `KANI_CRATES` instead.
+   in its kani flags names those crates in `KANI_CRATES` instead. A
+   port whose tree tracks a link into its own checkout makes it
+   relative, and one whose `VERUS_FLAGS` select modules runs the
+   mutants with `VERUS_FLAGS` given without them: each verus check
+   names its module.
 
 ## 0.4.13
 
