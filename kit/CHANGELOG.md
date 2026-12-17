@@ -100,7 +100,9 @@ where it reports drift.
   break the wrapper's path before cargo ran, and a `NOALIAS_TARGET_DIR`
   with a `..` after a symlink is taken as `mkdir` and cargo take it
   (the script's `cd` into it is physical, `cd -P`), where busybox sh's
-  logical `cd` dropped the `..` by name and could stop the run.
+  logical `cd` dropped the `..` by name and could stop the run. The
+  physical path it lands in keeps a trailing newline (a symlink in the
+  target directory may name a directory whose name ends in one).
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
   and later pass every rustc themselves,
   `--force-warn=unused_crate_dependencies` (which leaves unsafe_code's

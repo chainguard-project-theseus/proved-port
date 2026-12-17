@@ -152,6 +152,8 @@ done
 
 fx=$tmp/fixture
 mkdir -p "$fx/src"
+nl='
+'
 # manifest TYPES: the fixture's Cargo.toml, its library's crate-type
 # TYPES (a TOML list's items).
 manifest() {
@@ -364,6 +366,26 @@ has target-link "$flagged"
   || { cat "$tmp/target-link" >&2; fail "target-link: the run made the target directory with .. dropped by name"; }
 rm -r "$tmp/tl" "$tmp/tl-real"
 echo "ok a target directory through a symlink and .. is the one mkdir and cargo take"
+
+# The default target directory's noalias-default as a symlink to a
+# directory whose name ends in a newline, with no directory of that name
+# without it: noalias.sh reads the physical path cd -P lands in with a
+# sentinel, so the wrapper goes into the real directory, where
+# $(cd -P ... && pwd) alone would drop the newline and the cp would fail
+# before cargo ran.
+mv "$fx/target/noalias-default" "$tmp/tn-saved"
+mkdir -p "$tmp/tn-out${nl}"
+ln -s "$tmp/tn-out${nl}" "$fx/target/noalias-default"
+run target-link-newline 1
+has target-link-newline "$flagged"
+[ -x "$tmp/tn-out${nl}/noalias-rustc-wrapper" ] \
+  || { cat "$tmp/target-link-newline" >&2; fail "target-link-newline: no wrapper in the directory whose name ends in a newline"; }
+[ ! -e "$tmp/tn-out" ] \
+  || { cat "$tmp/target-link-newline" >&2; fail "target-link-newline: the run made the target directory with its trailing newline dropped"; }
+rm "$fx/target/noalias-default"
+rm -r "$tmp/tn-out${nl}"
+mv "$tmp/tn-saved" "$fx/target/noalias-default"
+echo "ok a default target directory through a symlink to a directory whose name ends in a newline keeps the newline"
 
 run opt0 1 CARGO_PROFILE_RELEASE_OPT_LEVEL=0
 has opt0 "$flagged"
@@ -856,8 +878,6 @@ rm -r "$tmp/.cargo"
 # or at the end of the directory's own name, which $(pwd -P) would drop
 # and so walk up from $tmp/te, missing the .cargo/config.toml in the
 # real directory.
-nl='
-'
 mkdir -p "$tmp/ch${nl}x" "$tmp/hm${nl}x/.cargo" "$fx/ch${nl}x" "$tmp/nd${nl}x/fixture/ch" "$tmp/te${nl}/.cargo" "$tmp/th${nl}/ch"
 cp "$tmp/ww.toml" "$tmp/ch${nl}x/config.toml"
 cp "$tmp/ww.toml" "$tmp/hm${nl}x/.cargo/config.toml"

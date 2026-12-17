@@ -712,8 +712,13 @@ for b in $builds; do
   # cd -P: mkdir -p and cargo take a `..` after a symlink in the target
   # directory as the kernel does, where a logical cd (busybox sh's)
   # drops it by name and would look for another directory, or none.
+  # The physical path is read with a sentinel, as pd is: a symlink in
+  # the target directory may name a directory whose name ends in a
+  # newline, which $(cd -P ... && pwd) alone would drop.
   mkdir -p "$target"
-  tw=$(cd -P "$target" && pwd)/noalias-rustc-wrapper
+  tw=$(cd -P "$target" && pwd && echo .)
+  tw=${tw%.}
+  tw=${tw%"$nl"}/noalias-rustc-wrapper
   cp -f "$wrapper" "$tw"
   : >"$work/stamp"
   : >"$work/incremental"
