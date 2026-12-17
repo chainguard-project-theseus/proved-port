@@ -48,8 +48,10 @@ above it meets its criterion. `references/lifecycle.md` has the detail.
    one crate. Exit: the conformance ratchet only shrinks; every
    remaining difference has a numbered ledger entry.
 4. **Prove in layers.** Spec first, then refinement layers, each its own
-   PR with a theorem file, a seams table and mutants. Exit: the FLOOR
-   rises and nothing new is trusted without a record.
+   PR with a theorem file, a seams table and mutants (a list in
+   `verus/mutants/` that the `mutants` check runs; references/proofs.md,
+   "Mutants"). Exit: the FLOOR rises and nothing new is trusted without
+   a record.
 5. **Fast paths.** JIT, direct emit, fast tiers: proved equal to the
    slow path, never merely checked at runtime. Exit: the equality
    theorem, the differential legs green on every target arch.

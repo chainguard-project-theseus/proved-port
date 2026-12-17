@@ -3,7 +3,7 @@
 # lint-unsafe.sh, noalias.sh, codegen.sh, perf-budget.sh, perf-budget.rs,
 # skip-summary.sh, glibc-max.sh, known-failures.sh, header-check.sh,
 # abi-elf.sh, kani-quotes.sh, deviations.sh, ledger-active.sh,
-# known-cites.sh, consumers.sh, fuzz-diff.h, fuzz-diff.c (the
+# known-cites.sh, consumers.sh, mutants.sh, fuzz-diff.h, fuzz-diff.c (the
 # differential fuzzer's driver shell, which a port compiles into its
 # driver; no target) and VERUS-FILES, in
 # /usr/share/proved-port/make/, the kit's templates in
@@ -65,6 +65,20 @@
 #   kani-regular      kani.sh one harness at a time in regular format
 #                     with CBMC's --verbosity 9, failing on
 #                     KANI_IGNORING_PATTERN (challoc's kani-ignoring).
+#   verus-mutants     mutants.sh: each proof mutant a list of
+#                     MUTANTS_DIR names is applied to a copy of the tree
+#                     and must be refused by the check its theorem says
+#                     (Verus, Kani, a test, the compiler or a make
+#                     target), with one line for each mutant and a
+#                     summary that names the commit; MUTANTS_BASE=<rev>,
+#                     else VERUS_BASE=<rev> (not none), runs only the
+#                     lists a change since it touches.
+#   verus-mutants-all mutants.sh over every list, whatever MUTANTS_BASE,
+#                     VERUS_BASE or MUTANTS_ARGS select (the requested
+#                     check mutants-all, in shards).
+#   verus-mutants-check
+#                     mutants.sh --check: the lists' form, and that each
+#                     edit still applies to the tree; no cargo runs.
 #   lint-unsafe       lint-unsafe.sh: every crate but UNSAFE_CRATES
 #                     forbids unsafe code, at its roots and on rustc's
 #                     command line for every target, and with
@@ -334,6 +348,7 @@ KANI_CBMC_ARGS ?=
 KANI_ONLY ?=
 KANI_EXCLUDE ?=
 KANI_HARNESS ?=
+KANI_EXACT ?=
 KANI_SHARD ?=
 KANI_SHARDS ?=
 KANI_WEIGHTS ?=
@@ -348,10 +363,61 @@ KANI_ARGS ?=
 KANI_MANIFEST ?= $(lastword $(patsubst --manifest-path=%,%,$(verus_manifest_flags)))
 kani_env = $(if $(strip $(KANI_MANIFEST)),KANI_MANIFEST='$(strip $(KANI_MANIFEST))' )
 export KANI_CRATES KANI_FLAGS KANI_LIST_FLAGS KANI_JOBS KANI_FORMAT KANI_CBMC_ARGS \
-  KANI_ONLY KANI_EXCLUDE KANI_HARNESS KANI_SHARD KANI_SHARDS KANI_WEIGHTS \
+  KANI_ONLY KANI_EXCLUDE KANI_HARNESS KANI_EXACT KANI_SHARD KANI_SHARDS KANI_WEIGHTS \
   KANI_FAIL_PATTERN KANI_VERSION KANI_NONE
 
-.PHONY: verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify
+# --- proof mutants ----------------------------------------------------------
+# mutants.sh reads these from its environment; its header says what each
+# does, and how a list (MUTANTS_DIR/<ID>.tsv) names a theorem's mutants
+# and what must refuse each. MUTANTS_BASE, when set, runs only the lists
+# a change since that revision touches (--changed: the list, its theorem
+# file or a file it edits); when it is empty, VERUS_BASE does, unless it
+# is empty or none. The mutants check passes the pull request's base as
+# VERUS_BASE, as the verus check does: kit-calls lets a call check set
+# VERUS_BASE to that base, and no MUTANTS_ variable.
+# MUTANTS_ARGS go to mutants.sh after the options (list files to run).
+# verus-mutants-all runs every list, and takes neither MUTANTS_BASE,
+# VERUS_BASE nor MUTANTS_ARGS.
+# MUTANTS_BASE, MUTANTS_ARGS, MUTANTS_SHARD and MUTANTS_SHARDS choose
+# which mutants run, and the mutants targets take them only from the
+# command line or the environment: each target fails when a makefile
+# sets one, even to nothing (mutants_selection_check), and the kit sets
+# none of them. A Makefile's value beats the environment, where a
+# check's foreach puts MUTANTS_SHARD and MUTANTS_SHARDS, and MUTANTS_BASE
+# beats the VERUS_BASE the mutants check passes, so a port's
+# MUTANTS_BASE = HEAD or MUTANTS_SHARD = 1 would have a check run fewer
+# mutants than it says, and an empty MUTANTS_SHARD = with MUTANTS_SHARDS =
+# would have each shard run every mutant. The kit exports neither shard:
+# make passes a value from the command line or the environment to the
+# recipe as it is, and `export` alone would make an unset one the
+# makefile's.
+# The verus checks of a mutant take VERUS_CARGO_FLAGS, VERUS_FLAGS and
+# VERUS_THREADS as `make verus` does, and name only VERUS_CRATES when it
+# is set; its kani checks take the KANI_ settings and KANI_ARGS above.
+# A check answers for the crate it names, and for the test, module or
+# harness its line names, in its own copy: mutants.sh stops, before any
+# check, on a package selection, a --target-dir, a --manifest-path
+# outside the copy or a `--` in the cargo flags the check takes
+# (MUTANTS_CARGO_FLAGS, VERUS_CARGO_FLAGS, KANI_FLAGS, KANI_ARGS), a
+# test name in MUTANTS_CARGO_FLAGS, a module selection or --no-verify
+# in VERUS_FLAGS, package, workspace, exclude, target-dir or
+# manifest-path in the kani flags of the manifest Kani reads, and a
+# tracked link into the port's own tree or out of it (its header lists
+# them all), so a port whose `make verus` takes --workspace runs the
+# mutants with VERUS_CARGO_FLAGS given without it.
+MUTANTS_DIR ?= verus/mutants
+MUTANTS_THEOREMS ?= verus/theorems
+MUTANTS_JOBS ?=
+MUTANTS_TIMEOUT ?=
+MUTANTS_CARGO_FLAGS ?=
+export MUTANTS_DIR MUTANTS_THEOREMS MUTANTS_JOBS MUTANTS_TIMEOUT MUTANTS_CARGO_FLAGS
+mutants_base = $(strip $(or $(strip $(MUTANTS_BASE)),$(filter-out none,$(strip $(VERUS_BASE)))))
+mutants_selection_check = $(foreach v,MUTANTS_BASE MUTANTS_ARGS MUTANTS_SHARD MUTANTS_SHARDS,$(if $(filter file override,$(origin $(v))),$(error $(v) is set in a makefile: the mutants targets take $(v) only from the command line or the environment, and a makefile may not set it at all, even to nothing, so that a check runs the mutants it says)))
+mutants_env = VERUS_CRATES='$(strip $(VERUS_CRATES))' VERUS_CARGO_FLAGS='$(strip $(VERUS_CARGO_FLAGS))' \
+  VERUS_FLAGS='$(strip $(VERUS_FLAGS))' VERUS_THREADS='$(strip $(VERUS_THREADS))' \
+  KANI_ARGS='$(strip $(KANI_ARGS))' $(kani_env)
+
+.PHONY: verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-all verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify
 
 verus: ## the Verus proofs, then the coverage floor and rlimit headroom (VERUS_BASE=<rev> or none)
 	$(verus_proofs_recipe)
@@ -401,6 +467,21 @@ kani-regular: ## every Kani harness one at a time in regular format with CBMC's 
 	$(if $(strip $(KANI_IGNORING_PATTERN)),,$(error $(kani_ignoring_empty)))
 	$(if $(findstring --verbosity,$(KANI_CBMC_ARGS)),$(error $(kani_cbmc_verbosity)))
 	KANI_JOBS= KANI_FORMAT=regular KANI_CBMC_ARGS='$(strip $(KANI_CBMC_ARGS) --verbosity 9)' KANI_FAIL_PATTERN='$(KANI_IGNORING_PATTERN)' $(kani_env)sh $(PROVED_PORT_MAKE)kani.sh $(KANI_ARGS)
+
+verus-mutants: ## the proof mutants: each must be refused as its theorem says (mutants.sh; MUTANTS_BASE or VERUS_BASE=<rev> for the changed lists)
+	$(proved_port_version_check)
+	$(mutants_selection_check)
+	$(mutants_env)sh $(PROVED_PORT_MAKE)mutants.sh $(if $(mutants_base),--changed $(mutants_base)) $(MUTANTS_ARGS)
+
+verus-mutants-all: ## every proof mutant list, whatever MUTANTS_BASE, VERUS_BASE or MUTANTS_ARGS select (mutants.sh)
+	$(proved_port_version_check)
+	$(mutants_selection_check)
+	$(mutants_env)sh $(PROVED_PORT_MAKE)mutants.sh
+
+verus-mutants-check: ## the proof mutants' lists still apply to the tree, with no cargo run (mutants.sh --check)
+	$(proved_port_version_check)
+	$(mutants_selection_check)
+	sh $(PROVED_PORT_MAKE)mutants.sh --check $(MUTANTS_ARGS)
 
 # --- unsafe code -----------------------------------------------------------
 # lint-unsafe.sh reads these from its environment; its header says what
@@ -802,7 +883,7 @@ kit-calls: ## the port's checks call the kit's targets and run no in-tree copy i
 # NAME.c a built-in rule would build it from.
 VERIFY_TARGETS ?= verus kani
 # The kit's targets, .PHONY above (verify aside).
-proved_port_phony = verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls
+proved_port_phony = verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-all verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls
 verify_targets_on_disk = $(wildcard $(filter-out $(proved_port_phony),$(VERIFY_TARGETS)))
 verify_targets_empty = VERIFY_TARGETS is empty: the port's Makefile lists the targets its checks verify with (by default verus kani)
 verify_targets_self = VERIFY_TARGETS names verify, which would run itself without end

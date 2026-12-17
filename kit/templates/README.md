@@ -121,9 +121,10 @@ tables and the Kani records is kit step 2 (`kit/PLAN.md`).
 The Chainguard Checks files a port's repository needs: its checks, its
 development and deps-agent environments, its reviewer and its code
 owners, and the Claude Code settings that give its sessions the
-proved-c-port skill. Each copies to the same path in the port (Checks
-and Claude Code read them only at the repository root, so the copies
-here run nothing). They come from
+proved-c-port skill. Each copies to the same path in the port, except
+`.chainguard/requested/mutants-all.yaml`, which goes to the port's
+`.chainguard/ci/mutants-all.yaml` (Checks and Claude Code read them
+only at the repository root, so the copies here run nothing). They come from
 chainguard-project-theseus/challoc main at `6268155e` (#688 merged) with
 #689 (`2e452c18`), and from the PCRE2, zlib and Expat ports, which
 are developed in private repositories.
@@ -133,6 +134,8 @@ are developed in private repositories.
 | `.chainguard/ci/lint.yaml` | rustfmt, clippy, the source rules (`make lint-unsafe`, `make kit-calls` over `ci/kit-calls.rules`, `ci/header-check.sh`), shellcheck from the packaged `shellcheck~` | the PCRE2 and Expat ports; shellcheck as the zlib port |
 | `.chainguard/ci/test.yaml` | cargo test and `ci/abi.sh` on amd64 and arm64; msrv on the `rust-version` toolchain | the PCRE2, Expat and zlib ports |
 | `.chainguard/ci/verus.yaml` | `verus` and `kani` against the pull request's base; `verus-main` and `kani-main` on main, `verus-main` against the start of the push; one architecture (large-arm64, 60 and 30 minutes) by default, with a commented `verus-amd64` for proved code that differs by target | the PCRE2 port, challoc, the Expat port; `verus-amd64` as challoc's `verus-arm64` |
+| `.chainguard/ci/mutants.yaml` | the proof mutants (`make verus-mutants`, the kit's `mutants.sh`): `mutants` on the lists a pull request touches, `mutants-check` (`make verus-mutants-check`, no cargo) on every pull request, both call checks in `ci/kit-calls.rules`; verus.yaml's packages and class, with a commented `mutants-amd64` | the libxml2 port's interim check (its lists in `verus/mutants/<ID>.tsv`) |
+| `.chainguard/requested/mutants-all.yaml` | copied to the port's `.chainguard/ci/mutants-all.yaml`: `mutants-all`, `make verus-mutants-all` over every list in two shards (no `MUTANTS_BASE`, `VERUS_BASE` or `MUTANTS_ARGS` narrows it, and the mutants targets fail one, or a `MUTANTS_SHARD` or `MUTANTS_SHARDS`, that the port's Makefile sets, even to nothing), on request only (`ci/run:mutants-all`), with no call line; mutants.yaml's packages. Kept out of `.chainguard/ci` here, whose checks calls-test holds to a call line for every kit target; its own test is calls-test's `TestRequestedMutantsAll`, run by `kit-calls-test.sh` | the libxml2 port's interim check |
 | `.chainguard/ci/fuzz.yaml` | `fuzz`, `fuzz-diff` and `fuzz-abi` on request, each fuzzer after its self-test; `known-citations` on every pull request | the PCRE2 and Expat ports |
 | `.chainguard/ci/conformance.yaml` | the deviations ratchet on both architectures; `differential` on request | the PCRE2, zlib and Expat ports |
 | `.chainguard/ci/consumers.yaml` | one instance per consumer, on request | the PCRE2, zlib and Expat ports |
@@ -172,6 +175,8 @@ but has no gate there until it does. From the first commit:
 | `.chainguard/ci/verus.yaml` | `kani` (`make kani`), for a port that will discharge seams with Kani | presubmit |
 | `.chainguard/ci/verus.yaml` | `kani-main` (`make kani`), likewise | postsubmit |
 | `.chainguard/ci/test.yaml` | `msrv` (`cargo build --release` on the `rust-version` toolchain) | presubmit, postsubmit |
+| `.chainguard/ci/mutants.yaml` | `mutants` (`make verus-mutants` on the lists the pull request touches) | presubmit |
+| `.chainguard/ci/mutants.yaml` | `mutants-check` (`make verus-mutants-check`) | presubmit |
 
 Each passes on a port with no proofs yet:
 
@@ -184,6 +189,9 @@ Each passes on a port with no proofs yet:
   the counter reads as no verified function; the counter's
   `a_port_with_no_proofs_passes_at_floor_zero` test holds both that and
   statistics with no module times.
+- `mutants` and `mutants-check` pass with nothing to run while
+  `verus/mutants/` holds no list, and `mutants` also when a pull request
+  touches none of the lists (`mutants.sh` says so).
 - `kani` and `kani-main` fail when the selection has no harnesses,
   since cargo kani passes a crate with none and so would check nothing.
   A port with no harnesses yet declares it in its Makefile, before the

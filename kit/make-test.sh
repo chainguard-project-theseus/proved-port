@@ -16,16 +16,23 @@
 #     verus` stops when the proofs fail, with no counter run;
 #   - the PROVED_PORT_VERSION and counter-version guards fail a target
 #     before it runs anything;
-#   - kani.sh runs with a stub cargo: crate selection, one harness,
-#     shards, jobs, a failure, the fail pattern, the version check, a
-#     selection with no harnesses with and without KANI_NONE, one name
-#     in several files;
+#   - kani.sh runs with a stub cargo: crate selection, one harness
+#     (with no other harness or package beside it under KANI_EXACT),
+#     shards, jobs, a failure, the fail pattern (each harness's line
+#     once, after `Thread N: ` too), the version check, a selection
+#     with no harnesses with and without KANI_NONE, one name in several
+#     files, a flag word that is a file pattern;
 #   - headers.sh holds the kit's Verus files (kit/make/VERUS-FILES) and
 #     no other to the installed templates: it passes them as the port
 #     fills them, with or without a `# kit:` line, fails on drift, reads
 #     no verus/make/templates a port still has, takes only the `- The
 #     kit` item as the review prompt's kit rule, and gives the same
 #     result with --installed as with its defaults;
+#   - verus-mutants, verus-mutants-all and verus-mutants-check pass the
+#     port's settings to mutants.sh (kit/mutants-test.sh tests the
+#     script), and fail a MUTANTS_BASE, MUTANTS_ARGS, MUTANTS_SHARD or
+#     MUTANTS_SHARDS that a makefile sets, even to nothing, and pass
+#     one that the command line or the environment gives to the recipe;
 #   - lint-unsafe passes the port's settings to lint-unsafe.sh, whose
 #     self-test passes with these tools (kit/lint-unsafe-test.sh runs
 #     the rest of it with cargo);
@@ -424,6 +431,43 @@ expect "make -n kani-regular keeps the port's CBMC arguments and KANI_ARGS" \
   "$(shows kani-regular KANI_CBMC_ARGS='--unwind 4' KANI_ARGS='--features quantum8' KANI_JOBS=4)" \
   "KANI_JOBS= KANI_FORMAT=regular KANI_CBMC_ARGS='--unwind 4 --verbosity 9' KANI_FAIL_PATTERN='warning: ignoring' sh $home/make/kani.sh --features quantum8"
 
+# verus-mutants passes make verus's crates, cargo and Verus settings,
+# KANI_ARGS and the KANI_MANIFEST to mutants.sh; MUTANTS_BASE, else
+# VERUS_BASE unless it is none, becomes --changed, and MUTANTS_ARGS (the
+# lists, which mutants.sh takes only without a base) follow.
+# verus-mutants-check runs no cargo and takes none.
+expect "make -n verus-mutants" "$(shows verus-mutants)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
+expect "make -n verus-mutants, a base, the Verus and Kani settings" \
+  "$(shows verus-mutants MUTANTS_BASE=origin/main VERUS_CRATES='core  capi' VERUS_CARGO_FLAGS='--features verus' VERUS_THREADS=8 KANI_ARGS='--features q8')" \
+  "VERUS_CRATES='core capi' VERUS_CARGO_FLAGS='--features verus' VERUS_FLAGS='' VERUS_THREADS='8' KANI_ARGS='--features q8' sh $home/make/mutants.sh --changed origin/main"
+expect "make -n verus-mutants, a list" \
+  "$(shows verus-mutants MUTANTS_ARGS=verus/mutants/T1.tsv)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh verus/mutants/T1.tsv"
+expect "make -n verus-mutants, the mutants check's VERUS_BASE" \
+  "$(shows verus-mutants VERUS_BASE=0123abc)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh --changed 0123abc"
+expect "make -n verus-mutants, VERUS_BASE=none runs every list" \
+  "$(shows verus-mutants VERUS_BASE=none)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
+expect "make -n verus-mutants, MUTANTS_BASE over VERUS_BASE" \
+  "$(shows verus-mutants VERUS_BASE=0123abc MUTANTS_BASE=origin/main)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh --changed origin/main"
+expect "make -n verus-mutants takes VERUS_CARGO_FLAGS' --manifest-path for kani checks" \
+  "$(shows verus-mutants VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml')" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='--manifest-path crates/uutils/Cargo.toml' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' KANI_MANIFEST='crates/uutils/Cargo.toml' sh $home/make/mutants.sh"
+# verus-mutants-all runs every list: neither a base nor a list on the
+# command line narrows it, where verus-mutants takes both (a makefile
+# that sets one fails every mutants target: below, after refuses_make).
+expect "make -n verus-mutants-all" "$(shows verus-mutants-all)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
+expect "make -n verus-mutants-all, a base, VERUS_BASE and a list" \
+  "$(shows verus-mutants-all MUTANTS_BASE=origin/main VERUS_BASE=0123abc MUTANTS_ARGS=verus/mutants/T1.tsv VERUS_THREADS=8)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='8' KANI_ARGS='' sh $home/make/mutants.sh"
+expect "make -n verus-mutants-check" "$(shows verus-mutants-check)" "sh $home/make/mutants.sh --check"
+expect "make -n verus-mutants-check, a list" "$(shows verus-mutants-check MUTANTS_ARGS=verus/mutants/T1.tsv)" \
+  "sh $home/make/mutants.sh --check verus/mutants/T1.tsv"
+
 # lint-unsafe passes the port's settings to lint-unsafe.sh; its manifest
 # is KANI_MANIFEST's unless the port gives its own.
 expect "make -n lint-unsafe, one crate allowed unsafe" \
@@ -617,6 +661,67 @@ refuses_make "make -n kani-regular with a --verbosity in KANI_CBMC_ARGS" "KANI_C
   kani-regular KANI_CBMC_ARGS='--unwind 4 --verbosity 0'
 refuses_make "make -n kani-regular with --verbosity=1 in KANI_CBMC_ARGS" "KANI_CBMC_ARGS sets --verbosity" \
   kani-regular KANI_CBMC_ARGS=--verbosity=1
+# The mutants targets take MUTANTS_BASE, MUTANTS_ARGS, MUTANTS_SHARD and
+# MUTANTS_SHARDS from the command line or the environment alone: a value
+# that a makefile sets fails each of them, since it would beat the
+# checks' own (the mutants check's VERUS_BASE, every list for
+# mutants-check, the foreach's MUTANTS_SHARD in the environment). An
+# empty one too: MUTANTS_SHARD = and MUTANTS_SHARDS = would have each
+# shard of mutants-all run every mutant.
+cp "$port/Makefile" "$tmp/Makefile.mutants"
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_BASE = HEAD' "$pin" > "$port/Makefile"
+for t in verus-mutants verus-mutants-all verus-mutants-check; do
+  refuses_make "make -n $t with MUTANTS_BASE in the port's Makefile" "MUTANTS_BASE is set in a makefile" \
+    "$t" VERUS_BASE=0123abc
+done
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_ARGS = verus/mutants/T1.tsv' "$pin" > "$port/Makefile"
+refuses_make "make -n verus-mutants-check with MUTANTS_ARGS in the port's Makefile" \
+  "MUTANTS_ARGS is set in a makefile" verus-mutants-check
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_SHARD = 1' "$pin" > "$port/Makefile"
+export MUTANTS_SHARD=2 MUTANTS_SHARDS=2
+refuses_make "make -n verus-mutants-all with MUTANTS_SHARD in the port's Makefile" \
+  "MUTANTS_SHARD is set in a makefile" verus-mutants-all
+unset MUTANTS_SHARD MUTANTS_SHARDS
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'override MUTANTS_SHARDS = 3' "$pin" > "$port/Makefile"
+refuses_make "make -n verus-mutants-all with an override of MUTANTS_SHARDS in the port's Makefile" \
+  "MUTANTS_SHARDS is set in a makefile" verus-mutants-all MUTANTS_SHARDS=2
+# An empty assignment fails as a value does, each target and each of
+# the four, with the shard in the environment as the foreach puts it.
+export MUTANTS_SHARD=2 MUTANTS_SHARDS=2
+for v in MUTANTS_BASE MUTANTS_ARGS MUTANTS_SHARD MUTANTS_SHARDS; do
+  printf '%s\n' 'VERUS_CRATES = alpha beta' "$v =" "$pin" > "$port/Makefile"
+  for t in verus-mutants verus-mutants-all verus-mutants-check; do
+    refuses_make "make -n $t with an empty $v in the port's Makefile" "$v is set in a makefile" "$t"
+  done
+done
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'MUTANTS_SHARD :=' 'MUTANTS_SHARDS :=' "$pin" > "$port/Makefile"
+refuses_make "make -n verus-mutants-all with MUTANTS_SHARD := and MUTANTS_SHARDS := in the port's Makefile" \
+  "MUTANTS_SHARD is set in a makefile" verus-mutants-all
+unset MUTANTS_SHARD MUTANTS_SHARDS
+# A makefile's VERUS_BASE chooses nothing: the command line's wins.
+printf '%s\n' 'VERUS_CRATES = alpha beta' 'VERUS_BASE = 0123abc' "$pin" > "$port/Makefile"
+expect "make -n verus-mutants, a VERUS_BASE in the port's Makefile" \
+  "$(shows verus-mutants VERUS_BASE=4567def)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh --changed 4567def"
+cp "$tmp/Makefile.mutants" "$port/Makefile"
+# The recipe gets the shard as the command line or the environment gives
+# it, though the kit exports neither, and no shard when none is given:
+# make (not -n) runs a recipe that prints what it got; the recipe's
+# shell expands it there.
+# shellcheck disable=SC2016
+printf 'include Makefile\nshard-env:\n\t%s\n' \
+  '@echo "shard=$${MUTANTS_SHARD-unset} of $${MUTANTS_SHARDS-unset}"' > "$port/shard.mk"
+got=$(MUTANTS_SHARD=2 MUTANTS_SHARDS=3 make -s -C "$port" -f shard.mk shard-env)
+expect "a recipe's MUTANTS_SHARD and MUTANTS_SHARDS from the environment" "$got" "shard=2 of 3"
+got=$(make -s -C "$port" -f shard.mk shard-env MUTANTS_SHARD=1 MUTANTS_SHARDS=2)
+expect "a recipe's MUTANTS_SHARD and MUTANTS_SHARDS from the command line" "$got" "shard=1 of 2"
+got=$(make -s -C "$port" -f shard.mk shard-env)
+expect "a recipe's MUTANTS_SHARD and MUTANTS_SHARDS when none is given" "$got" "shard=unset of unset"
+mv "$port/shard.mk" "$tmp/shard.mk"
+# The foreach's shard comes in the environment, and passes.
+expect "make -n verus-mutants-all, a shard in the environment" \
+  "$(export MUTANTS_SHARD=2 MUTANTS_SHARDS=2; shows verus-mutants-all)" \
+  "VERUS_CRATES='alpha beta' VERUS_CARGO_FLAGS='' VERUS_FLAGS='' VERUS_THREADS='' KANI_ARGS='' sh $home/make/mutants.sh"
 refuses_make "make -n lint-unsafe with no UNSAFE_CRATES" "UNSAFE_CRATES is empty" lint-unsafe
 refuses_make "make -n lint-unsafe with a blank UNSAFE_CRATES" "UNSAFE_CRATES is empty" lint-unsafe UNSAFE_CRATES=' '
 refuses_make "make -n noalias with no NOALIAS_CRATE" "NOALIAS_CRATE is empty" noalias NOALIAS_TYPE=Heap
@@ -852,7 +957,7 @@ rmdir "$port/verus/make" "$port/verus/count"
 # A pin KIT does not record, or none, fails every kit target before it
 # runs anything; another counter first on PATH fails verus and
 # verus-count, the targets that run it.
-for t in verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify; do
+for t in verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-all verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify; do
   for p in "PROVED_PORT_VERSION=0.0.0-other" "PROVED_PORT_VERSION="; do
     case $p in
       *=) msg="PROVED_PORT_VERSION is not set" ;;
@@ -1010,6 +1115,10 @@ runs "KANI_EXCLUDE" "$lb
 kani -p=beta" KANI_CRATES="alpha beta" KANI_EXCLUDE=alpha sh "$k"
 runs "KANI_HARNESS (the zlib port's foreach), with no listing" "kani -p=beta --harness b_one" \
   KANI_CRATES="alpha beta" KANI_ONLY=beta KANI_HARNESS=b_one sh "$k"
+# KANI_EXACT=yes (a mutant's kani check): the full name, that harness
+# alone, not every one whose name holds it.
+runs "KANI_HARNESS with KANI_EXACT=yes" "kani -p=beta --exact --harness m::b_one" \
+  KANI_CRATES="alpha beta" KANI_ONLY=beta KANI_HARNESS=m::b_one KANI_EXACT=yes sh "$k"
 runs "KANI_JOBS (the PCRE2 port)" "$la
 kani -p=alpha -j 4 --output-format terse" \
   KANI_CRATES=alpha KANI_JOBS=4 sh "$k"
@@ -1109,6 +1218,55 @@ refuses "KANI_ONLY and KANI_EXCLUDE on one crate" 1 KANI_CRATES="alpha beta" KAN
 refuses "a KANI_ONLY not in KANI_CRATES" 2 KANI_CRATES="alpha beta" KANI_ONLY=gamma sh "$k"
 refuses "KANI_ONLY with no KANI_CRATES" 2 KANI_ONLY=alpha sh "$k"
 refuses "KANI_HARNESS over two crates" 2 KANI_CRATES="alpha beta" KANI_HARNESS=a_one sh "$k"
+refuses "KANI_EXACT=yes with no KANI_HARNESS" 2 KANI_CRATES=alpha KANI_EXACT=yes sh "$k"
+grep -q 'KANI_EXACT=yes runs KANI_HARNESS by its full name; KANI_HARNESS is empty' "$tmp/out" ||
+  { cat "$tmp/out" >&2; fail "kani.sh KANI_EXACT=yes alone: got = no message naming KANI_HARNESS, want = one"; }
+refuses "a KANI_EXACT other than yes" 2 KANI_CRATES=alpha KANI_HARNESS=a_one KANI_EXACT=1 sh "$k"
+grep -q 'KANI_EXACT is yes (KANI_HARNESS is a full name) or empty, not 1' "$tmp/out" ||
+  { cat "$tmp/out" >&2; fail "kani.sh KANI_EXACT=1: got = no message, want = one"; }
+# KANI_EXACT=yes runs that harness alone: another --harness, in the
+# flags or the arguments, in either form, is refused before cargo runs.
+exact_other() { # WHAT
+  grep -q "KANI_EXACT=yes runs KANI_HARNESS alone; KANI_FLAGS and ARGS give no other --harness, not --harness" "$tmp/out" ||
+    { cat "$tmp/out" >&2; fail "kani.sh KANI_EXACT=yes with $1: got = no message naming the --harness, want = one"; }
+  [ ! -s "$tmp/calls" ] || fail "kani.sh KANI_EXACT=yes with $1: got = $(cat "$tmp/calls"), want = no cargo call"
+}
+refuses "KANI_EXACT=yes with --harness in KANI_FLAGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  KANI_FLAGS="-Z stubbing --harness m::other" sh "$k"
+exact_other "--harness in KANI_FLAGS"
+refuses "KANI_EXACT=yes with --harness= in KANI_FLAGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  KANI_FLAGS="--harness=m::other" sh "$k"
+exact_other "--harness= in KANI_FLAGS"
+refuses "KANI_EXACT=yes with --harness in ARGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  sh "$k" --features q8 --harness m::other
+exact_other "--harness in ARGS"
+refuses "KANI_EXACT=yes with --harness= in ARGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  sh "$k" --harness=m::other
+exact_other "--harness= in ARGS"
+# Nor a package selection, in any form, which would run the harness of
+# that name in another crate beside it.
+exact_pkg() { # WHAT WORD
+  grep -q "KANI_EXACT=yes runs KANI_HARNESS of one crate alone; KANI_FLAGS and ARGS select no package, not $2" "$tmp/out" ||
+    { cat "$tmp/out" >&2; fail "kani.sh KANI_EXACT=yes with $1: got = no message naming $2, want = one"; }
+  [ ! -s "$tmp/calls" ] || fail "kani.sh KANI_EXACT=yes with $1: got = $(cat "$tmp/calls"), want = no cargo call"
+}
+refuses "KANI_EXACT=yes with -p in ARGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  sh "$k" -p alpha
+exact_pkg "-p in ARGS" -p
+refuses "KANI_EXACT=yes with -pNAME in KANI_FLAGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  KANI_FLAGS="-Z stubbing -palpha" sh "$k"
+exact_pkg "-pNAME in KANI_FLAGS" -palpha
+refuses "KANI_EXACT=yes with --package= in KANI_FLAGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  KANI_FLAGS="--package=alpha" sh "$k"
+exact_pkg "--package= in KANI_FLAGS" --package=alpha
+refuses "KANI_EXACT=yes with --workspace in ARGS" 2 KANI_CRATES=beta KANI_HARNESS=m::b_one KANI_EXACT=yes \
+  sh "$k" --features q8 --workspace
+exact_pkg "--workspace in ARGS" --workspace
+# No flag word is a file pattern (set -f): with a target directory in
+# the port, `targe[t]` reaches cargo as written.
+mkdir -p "$port/target"
+runs "a flag word that is a file pattern, as written" "kani -p=beta --target-dir targe[t] --harness b_one" \
+  KANI_CRATES=beta KANI_HARNESS=b_one KANI_FLAGS='--target-dir targe[t]' sh "$k"
 refuses "KANI_JOBS with regular output" 2 KANI_JOBS=4 KANI_FORMAT=regular sh "$k"
 refuses "KANI_SHARD past KANI_SHARDS" 2 KANI_SHARD=3 KANI_SHARDS=2 sh "$k"
 refuses "KANI_SHARDS 0" 2 KANI_SHARD=0 KANI_SHARDS=0 sh "$k"
@@ -1118,6 +1276,16 @@ grep -q 'warning: ignoring' "$tmp/out" || fail "kani.sh did not print the line w
 runs "the fail pattern, absent" "$la
 kani -p=alpha" KANI_CRATES=alpha STUB_SAY='VERIFICATION:- SUCCESSFUL' KANI_FAIL_PATTERN='warning: ignoring' sh "$k"
 grep -qx 'VERIFICATION:- SUCCESSFUL' "$tmp/out" || fail "kani.sh with a fail pattern did not print the result lines"
+# Under the fail pattern each harness's line is printed once, also after
+# `Thread N: ` (harnesses side by side) and on a failure, whose tail
+# leaves out the lines printed above it: mutants.sh counts them.
+runs "the fail pattern, a harness line after Thread N:" "$la
+kani -p=alpha" KANI_CRATES=alpha STUB_SAY='Thread 1: Checking harness kani::a_one...' KANI_FAIL_PATTERN='warning: ignoring' sh "$k"
+grep -qx 'Thread 1: Checking harness kani::a_one...' "$tmp/out" ||
+  { cat "$tmp/out" >&2; fail "kani.sh with a fail pattern did not print the harness line after Thread N:"; }
+refuses "on a failing crate under the fail pattern" 1 KANI_CRATES=alpha STUB_FAIL=alpha KANI_FAIL_PATTERN='warning: ignoring' sh "$k"
+n=$(grep -c '^Checking harness of alpha$' "$tmp/out" || true)
+[ "$n" -eq 1 ] || { cat "$tmp/out" >&2; fail "kani.sh, a failure under the fail pattern: got = the harness line $n times, want = once"; }
 
 kani KANI_CRATES="alpha beta" sh "$k" --list || fail "kani.sh --list failed"
 expect "kani.sh --list" "$(grep -v '^kani:' "$tmp/out")" "alpha kani::a_one src/lib.rs

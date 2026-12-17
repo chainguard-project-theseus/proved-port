@@ -190,4 +190,54 @@ fails "a check file chainctl refuses" lint.yaml \
 grep -qx "kit-calls: chainctl checks explain --output=json . failed" "$tmp/out" \
   || { cat "$tmp/out" >&2; fail "make kit-calls, a refused check file: no kit-calls line says explain failed"; }
 
+# --- the requested check, apart from the template's .chainguard/ci ------------
+# kit/templates/.chainguard/requested/mutants-all.yaml, which a port
+# copies into its .chainguard/ci, runs only on request, so it cannot be a
+# call check, and TestTemplateCalls does not read it. Its own test,
+# calls-test's TestRequestedMutantsAll, runs here over what this chainctl
+# prints for the filled templates with it added: every rule of a call
+# check but the request and its shard variables, shards that cover every
+# mutant, and the rules template still all ok (--update writes its
+# fixture, kit/checks/calls/testdata/requested.json). make kit-calls
+# still holds every rule with it in the port, and a copy that runs
+# shard 1 twice and shard 2 never fails the test.
+rfixture=kit/checks/calls/testdata/requested.json
+fill kit/templates/.chainguard/requested/mutants-all.yaml > "$port/.chainguard/ci/mutants-all.yaml"
+if grep -n '{[A-Z][A-Z0-9_]*}' "$port/.chainguard/ci/mutants-all.yaml"; then
+  fail "a placeholder above is not filled: add it to fill()"
+fi
+(cd "$port" && chainctl checks explain --output=json .) > "$tmp/requested.json" \
+  || { cat "$tmp/requested.json" >&2; fail "chainctl checks explain over the filled templates and mutants-all"; }
+if [ "${1-}" = --update ]; then
+  cp "$tmp/requested.json" "$rfixture"
+  echo "wrote $rfixture"
+fi
+# requested JSON: TestRequestedMutantsAll and TestShardsCover over JSON;
+# their output in $tmp/gotest.
+requested() {
+  (cd kit/checks/calls && KIT_CALLS_REQUESTED=$1 KIT_CALLS_TEMPLATES=$tmp/explain.json GOTOOLCHAIN=local GOFLAGS=-mod=mod \
+    go test -count=1 -run '^(TestRequestedMutantsAll|TestShardsCover)$' -v .) > "$tmp/gotest" 2>&1
+}
+requested "$tmp/requested.json" || { cat "$tmp/gotest" >&2; fail "TestRequestedMutantsAll over the requested check's resolved configuration"; }
+for t in TestRequestedMutantsAll TestShardsCover; do
+  grep -qx -- "--- PASS: $t.*" "$tmp/gotest" || { cat "$tmp/gotest" >&2; fail "$t did not run"; }
+done
+echo "ok mutants-all runs on request in shards that cover every mutant, and breaks no rule (TestRequestedMutantsAll over this chainctl's output)"
+fixturenote "$tmp/requested.json" "$rfixture" | sed 's/for the templates/for the templates and mutants-all/'
+kitcalls || { cat "$tmp/out" >&2; fail "make kit-calls with mutants-all in the port: got = failure, want = success"; }
+cmp -s "$tmp/out" "$tmp/want" || { diff "$tmp/want" "$tmp/out" >&2 || true; fail "make kit-calls with mutants-all in the port: got != want (diff above)"; }
+echo "ok make kit-calls holds every rule of the template with mutants-all in the port"
+cp "$port/.chainguard/ci/mutants-all.yaml" "$tmp/keep"
+awk '/name: shard-2/ { sub(/MUTANTS_SHARD: "2"/, "MUTANTS_SHARD: \"1\"") } { print }' "$tmp/keep" > "$port/.chainguard/ci/mutants-all.yaml"
+(cd "$port" && chainctl checks explain --output=json .) > "$tmp/twice.json" \
+  || { cat "$tmp/twice.json" >&2; fail "chainctl checks explain with shard 1 of mutants-all twice"; }
+if requested "$tmp/twice.json"; then
+  cat "$tmp/gotest" >&2
+  fail "TestRequestedMutantsAll with shard 1 run twice and shard 2 never: got = success, want = failure"
+fi
+grep -qF 'mutants-all'"'"'s shards: entry shard-2 runs shard 1 again' "$tmp/gotest" \
+  || { cat "$tmp/gotest" >&2; fail "TestRequestedMutantsAll with shard 1 run twice and shard 2 never: no line names the missing shard"; }
+cp "$tmp/keep" "$port/.chainguard/ci/mutants-all.yaml"
+echo "ok TestRequestedMutantsAll fails a mutants-all that leaves a shard unrun"
+
 echo "PASS"

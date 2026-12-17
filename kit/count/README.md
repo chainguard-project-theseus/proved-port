@@ -1242,8 +1242,8 @@ takes the kit. It installs:
   `perf-budget.sh`, `perf-budget.rs`, `skip-summary.sh`,
   `glibc-max.sh`, `known-failures.sh`, `header-check.sh`, `abi-elf.sh`,
   `kani-quotes.sh`, `deviations.sh`, `ledger-active.sh`,
-  `known-cites.sh`, `consumers.sh`, `fuzz-diff.h`, `fuzz-diff.c` and
-  `VERUS-FILES` (`kit/make`);
+  `known-cites.sh`, `consumers.sh`, `mutants.sh`, `fuzz-diff.h`,
+  `fuzz-diff.c` and `VERUS-FILES` (`kit/make`);
 - `/usr/share/proved-port/templates/`: all of `kit/templates`, under
   their own names;
 - `/usr/share/proved-port/CHANGELOG.md`: `kit/CHANGELOG.md`, each
@@ -1253,8 +1253,9 @@ takes the kit. It installs:
 A port takes it this way:
 
 - It pins the package, `theseus-proved-port~X.Y.Z`, in the packages of
-  every check that runs a kit target (`.chainguard/ci/verus.yaml`, and
-  lint.yaml's `source-rules`, which runs `make lint-unsafe`) and
+  every check that runs a kit target (`.chainguard/ci/verus.yaml`,
+  `.chainguard/ci/mutants.yaml`, and lint.yaml's `source-rules`, which
+  runs `make lint-unsafe`) and
   in the environment development sessions and the deps agent install
   (`.chainguard/develop.yaml`, or the file its `from:` names).
 - Its Makefile sets its variables, then names the same release and
@@ -1280,7 +1281,7 @@ A port takes it this way:
   ifneq ($(wildcard $(PROVED_PORT_HOME)/make/proved-port.mk),)
   include $(PROVED_PORT_HOME)/make/proved-port.mk
   else
-  PROVED_PORT_TARGETS = verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify
+  PROVED_PORT_TARGETS = verus verus-proofs verus-count verus-count-test verus-headers kani kani-list kani-regular verus-mutants verus-mutants-all verus-mutants-check lint-unsafe noalias codegen codegen-capture codegen-compare perf-budget perf-budget-print skip-summary glibc-max known-failures header-check abi-elf kani-quotes deviations known-cites consumers-run kit-calls verify
   .PHONY: $(PROVED_PORT_TARGETS)
   $(PROVED_PORT_TARGETS):
   	@echo "$@: no proved-port kit at $(PROVED_PORT_HOME): install theseus-proved-port~$(PROVED_PORT_VERSION), or set PROVED_PORT_HOME to a kit install root (make/, templates/ and KIT, as the package lays out /usr/share/proved-port)" >&2; exit 1

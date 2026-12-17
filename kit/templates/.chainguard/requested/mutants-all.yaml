@@ -1,0 +1,55 @@
+# Proof mutants, every list, on request only: copy this file to the
+# port's .chainguard/ci/mutants-all.yaml beside mutants.yaml. Label a
+# pull request ci/run:mutants-all, or run `chainctl checks run .
+# --check mutants-all`: for a change that touches many theorems, or
+# after a kit bump. It runs `make verus-mutants-all`, the runner over
+# every list, which no MUTANTS_BASE, VERUS_BASE or MUTANTS_ARGS narrows
+# (mutants.yaml's header says what the runner checks and prints), split
+# into two shards, mutant k to shard ((k-1) mod 2)+1 (MUTANTS_SHARD of
+# MUTANTS_SHARDS, the kit's mutants.sh header); the BAD lines go to
+# shard 1 alone, so the two instances together cover every mutant once.
+# The shard numbers come in the environment, and a Makefile's value
+# would beat them: the mutants targets fail a MUTANTS_SHARD or
+# MUTANTS_SHARDS that a makefile sets, even to nothing (and a
+# MUTANTS_BASE or MUTANTS_ARGS), so no port's Makefile can make both
+# instances run one shard, or each run every mutant.
+#
+# It is not a call check, and has no line in ci/kit-calls.rules: a check
+# that runs only on request gates no pull request, and kit-calls refuses
+# every MUTANTS_ variable a check sets. So it lives apart from the
+# template's .chainguard/ci, whose checks the kit's own test holds to a
+# call line for every kit target they run (calls-test's
+# TestTemplateCalls), and its own test (TestRequestedMutantsAll, run by
+# kit/kit-calls-test.sh over this chainctl's output) holds it to every
+# rule of a call check but those two, and checks that its shards cover
+# every mutant: no MUTANTS_ variable but MUTANTS_SHARD and
+# MUTANTS_SHARDS, no other variable but VERUS_THREADS, the kit's package
+# installed, no services, and make verus-mutants-all as its first step.
+# Nothing checks a port's own copy: a port that changes its entries
+# keeps them to the rule below.
+#
+# A port with more mutants than two shards run in the timeout adds
+# entries and raises MUTANTS_SHARDS in each: every entry sets the same
+# MUTANTS_SHARDS, and the MUTANTS_SHARD values are 1 to it, once each.
+#
+# Shape and packages: mutants.yaml's (bump the releases together; a
+# port that leaves Kani out leaves `kani~{KANI_RELEASE}` out here too).
+version: 1
+
+environment:
+  packages: [verus~{VERUS_RELEASE}, kani~{KANI_RELEASE}, theseus-proved-port~{KIT_VERSION}, build-base, busybox, make, git]
+
+checks:
+  mutants-all:
+    when: {requested: true}
+    description: >-
+      make verus-mutants-all: every proof mutant list, one shard of
+      them; on request only.
+    resources: large-arm64
+    timeout: 60m
+    network:
+      egress: [index.crates.io, static.crates.io]
+    foreach:
+      - {name: shard-1, vars: {MUTANTS_SHARD: "1", MUTANTS_SHARDS: "2"}}
+      - {name: shard-2, vars: {MUTANTS_SHARD: "2", MUTANTS_SHARDS: "2"}}
+    cmd: [sh, -c, 'make verus-mutants-all VERUS_THREADS="${CG_CPUS:-}"']

@@ -42,10 +42,12 @@ Start with every Verus check name, so the check selection only grows:
 Chainguard Checks refuses a change that deselects one of its own checks
 (the zlib port hit it), so a check dropped later cannot land. From the
 first commit the port has `verus` and `verus-main`, `kani` and
-`kani-main` when it will discharge seams with Kani, and `msrv` in
-`.chainguard/ci/test.yaml` (`kit/templates/README.md`, "The required
+`kani-main` when it will discharge seams with Kani, `msrv` in
+`.chainguard/ci/test.yaml`, and `mutants` and `mutants-check` in
+`.chainguard/ci/mutants.yaml` (`kit/templates/README.md`, "The required
 Verus check set"). Each passes before the first proof: `make verus`
-passes at FLOOR 0.0 with the 0.0 badge, and `make kani` passes with no
+passes at FLOOR 0.0 with the 0.0 badge, the mutants checks pass with no
+list in `verus/mutants/`, and `make kani` passes with no
 harnesses only when the Makefile declares `KANI_NONE = yes`; without
 the declaration a run with nothing to check fails, and with it a run
 that finds a harness fails, so the first harness deletes the line.

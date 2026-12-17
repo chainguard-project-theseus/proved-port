@@ -313,6 +313,21 @@ in the same PR:
 - Test mutants: a new test must fail on the base or on a deliberate
   mutation (`is_default` inverted, an anchoring check removed).
 
+Proof, Kani and test mutants go into the tree as the theorem's list,
+`verus/mutants/<ID>.tsv`, one tab-separated line per edit: the mutant's
+name, the file (or `FILE#N/M`), the text it replaces (`\n` for a
+newline), the replacement, and what must refuse it (`verus CRATE
+[MODULE]`, `kani CRATE HARNESS` with the full name `kani.sh --list`
+prints, `test CRATE [FILTER]`, `build CRATE`,
+`make TARGET`, or `equivalent: REASON`), optionally followed by checks
+it must pass first. The kit's `mutants.sh` runs it (`make
+verus-mutants`; `make verus-mutants-check` in seconds, with no cargo),
+and the `mutants` check of `.chainguard/ci/mutants.yaml` runs the lists
+a pull request touches at its head. A mutant that does not build is
+`BAD` for a verus, kani or test kill: name `build CRATE` when the
+compiler's refusal is the evidence. The theorem's Mutants section names
+each mutant of the list and cites the run's commit.
+
 ## Test doubles and duplicated decisions
 
 A test that exercises a path production does not take certifies

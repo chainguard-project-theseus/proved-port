@@ -35,6 +35,13 @@
 #   KANI_HARNESS       one harness (Kani's --harness, which matches a
 #                      substring of the full name) of the one selected
 #                      crate: a port's foreach of KANI_ONLY and KANI_HARNESS
+#   KANI_EXACT         `yes`: KANI_HARNESS is the full name that --list
+#                      prints, and that harness alone runs (--exact), not
+#                      every one whose name holds it; any other value
+#                      exits 2, and so does `yes` with no KANI_HARNESS,
+#                      with a --harness in KANI_FLAGS or ARGS, or with a
+#                      package selection there (-p, --package,
+#                      --workspace, --all, --exclude)
 #   KANI_SHARDS        split every harness of the selected crates into
 #   KANI_SHARD         this many shards and run shard KANI_SHARD (1 to
 #                      KANI_SHARDS) of them, each by its full name
@@ -70,8 +77,10 @@
 #                      has it (challoc: `warning: ignoring`, CBMC leaving
 #                      a bool comparison unconstrained). With it set, each
 #                      call's output goes to target/kani/<crate>.log and
-#                      only the per-harness lines are printed, with the
-#                      log's tail on a failure.
+#                      only the per-harness lines are printed (each
+#                      harness's `Checking harness` line once, also after
+#                      `Thread N: `), with the log's tail, less those
+#                      lines, on a failure.
 #   KANI_MANIFEST      the workspace's Cargo.toml, for a port whose
 #                      workspace is not at its root (a uutils port:
 #                      crates/uutils/Cargo.toml): `--manifest-path` on
@@ -90,7 +99,10 @@
 # Exit 0: every harness run verified, or KANI_NONE=yes and there are
 # none; 1: one did not, nothing ran, or KANI_NONE=yes and there are some;
 # 2: usage.
-set -eu
+# No word is a file pattern: the flags (KANI_FLAGS, KANI_CBMC_ARGS) split
+# into the words they are written as, the same in the KANI_EXACT check
+# as in the listing and the run, wherever the script runs.
+set -euf
 
 out=target/kani
 
@@ -109,6 +121,7 @@ crates=${KANI_CRATES:-}
 only=${KANI_ONLY:-}
 exclude=${KANI_EXCLUDE:-}
 harness=${KANI_HARNESS:-}
+exact=${KANI_EXACT:-}
 shard=${KANI_SHARD:-}
 shards=${KANI_SHARDS:-}
 jobs=${KANI_JOBS:-}
@@ -129,6 +142,25 @@ case "$none" in
   yes) [ -z "$harness$shard$shards" ] || usage "KANI_NONE=yes declares no harnesses; KANI_HARNESS and KANI_SHARD pick some" ;;
   *) usage "KANI_NONE is yes (no harnesses yet) or empty, not $none" ;;
 esac
+case "$exact" in
+  '') ;;
+  yes) [ -n "$harness" ] || usage "KANI_EXACT=yes runs KANI_HARNESS by its full name; KANI_HARNESS is empty" ;;
+  *) usage "KANI_EXACT is yes (KANI_HARNESS is a full name) or empty, not $exact" ;;
+esac
+# That harness alone: a --harness in the flags or the arguments would
+# run another one beside it, and a package selection (-p, --workspace)
+# the harness of that name in another package.
+if [ "$exact" = yes ]; then
+  # The flags are split as run() splits them (no pattern: set -f).
+  # shellcheck disable=SC2086
+  for w in ${KANI_FLAGS:-} "$@"; do
+    case "$w" in
+      --harness | --harness=*) usage "KANI_EXACT=yes runs KANI_HARNESS alone; KANI_FLAGS and ARGS give no other --harness, not $w" ;;
+      -p* | --package | --package=* | --workspace | --all | --exclude | --exclude=*)
+        usage "KANI_EXACT=yes runs KANI_HARNESS of one crate alone; KANI_FLAGS and ARGS select no package, not $w" ;;
+    esac
+  done
+fi
 case "$only$exclude$harness" in
   *[[:space:]]*) usage "KANI_ONLY, KANI_EXCLUDE and KANI_HARNESS each name one" ;;
 esac
@@ -368,13 +400,19 @@ run() {
   log=$out/$(fname "$crate").log
   rc=0
   cargo kani "$@" > "$log" 2>&1 || rc=$?
-  grep -E '^(Checking harness|VERIFICATION:-|Verification Time|Complete -)' "$log" || true
+  # Each harness's line as Kani 0.68.0 prints it (harness_runner.rs:
+  # after `Thread N: ` when it runs harnesses side by side, `Autoharness:
+  # Checking function` for one it made), once: the tail of a failure
+  # leaves them out, so that a line printed twice means a harness
+  # checked twice (mutants.sh reads them).
+  banner='^(Thread [0-9]+: )?(Autoharness: )?Checking (harness|function) '
+  grep -E -e "$banner" -e '^(VERIFICATION:-|Verification Time|Complete -)' "$log" || true
   if grep -n -E -e "$pattern" "$log"; then
     echo "kani: $log has KANI_FAIL_PATTERN ($pattern), above" >&2
     rc=1
   fi
   if [ "$rc" -ne 0 ]; then
-    tail -n 200 "$log"
+    tail -n 200 "$log" | grep -v -E -e "$banner" || true
     status=1
   fi
 }
@@ -385,7 +423,7 @@ for c in $selected; do
     [ -n "$picks" ] || continue
     run "$c" " --exact$picks" "$@"
   elif [ -n "$harness" ]; then
-    run "$c" " --harness $harness" "$@"
+    run "$c" "${exact:+ --exact} --harness $harness" "$@"
   else
     run "$c" "" "$@"
   fi

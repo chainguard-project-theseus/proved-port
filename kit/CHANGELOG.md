@@ -34,6 +34,148 @@ where it reports drift.
   run that reaches its end, passed or failed, and changes no exit
   status; a run that stops earlier prints none. `make verus` and `make
   verus-count` pass it while `VERUS_SUMMARY` is non-empty, its default.
+- Proof mutants run from a list in the port's tree (#284). The package
+  installs `make/mutants.sh`, and `proved-port.mk` has `make
+  verus-mutants`, `make verus-mutants-all` (every list, which no
+  `MUTANTS_BASE`, `VERUS_BASE` or `MUTANTS_ARGS` narrows) and
+  `make verus-mutants-check`. A theorem's mutants
+  are `verus/mutants/<ID>.tsv` beside `verus/theorems/<ID>.md`, one
+  tab-separated line per edit: `MUTANT FILE FROM TO KILL [PASS]`, with
+  `FILE#N/M` for the Nth of M occurrences of FROM, `\n`, `\t` and `\\`
+  in FROM and TO, and several lines with one MUTANT for a mutant of
+  several edits; FILE is a file git tracks, and no symbolic link, written
+  as git prints it (no `./`, no `//`). KILL is `verus CRATE [MODULE]` (a focused `cargo verus
+  focus` run with the port's `VERUS_CARGO_FLAGS`, `VERUS_FLAGS` and
+  `VERUS_THREADS` reports an error; CRATE one of `VERUS_CRATES` when it
+  is set), `kani CRATE HARNESS` (kani.sh with `KANI_HARNESS` and
+  `KANI_EXACT=yes`, so HARNESS is the full name `kani.sh --list` prints
+  and that harness alone runs, with the port's `KANI_ARGS`), `test CRATE [FILTER]` (a test fails, after the
+  crate compiled; to pass, at least one test must run), `build CRATE` (the compiler refuses it: cargo's
+  `could not compile`), `make TARGET`, or `equivalent: REASON`; PASS
+  names checks the mutant must pass first (a PASS that names none is
+  BAD), and an equivalent mutant
+  with no PASS must pass its list's KILL checks (BAD when the list has
+  none). The runner checks the tracked tree out to a copy, one for
+  each job, runs each distinct check of a job's mutants once on its
+  unmutated copy, then each once more after all of them ran (exit 2 if
+  one fails either time: a check whose answer turns on state an
+  earlier run left outside the copy would make kills that are not the
+  mutant's; each job's copy does it, as each keeps its own state), then
+  each mutant, each of its checks on a freshly mutated copy, under
+  `MUTANTS_TIMEOUT` seconds (1800), with stdin from `/dev/null`, in a
+  session of its own (setsid) that is sent TERM at the limit and KILL
+  5 seconds later, and whose processes are all killed when the check
+  ends (the watcher's too, at once); after each control run and each check it puts the copy back as
+  the tree has it (hard links a check made and symbolic links first,
+  so that nothing is written or deleted through a link a check made,
+  then files and modes restored, files a check created deleted) and
+  compares it. A kill is confirmed on the
+  unmutated copy right after, as the mutant ran: its PASS checks again,
+  in their order, then the same check. A check that refuses that copy
+  too (state it or a PASS check keeps outside the copy, such as a shared
+  `CARGO_TARGET_DIR`) makes the mutant BAD, not KILLED, so a killed
+  mutant runs each of its checks twice. A check is a
+  timeout when it ends after its limit has passed, which a watcher
+  process measures with `sleep`, and only then; a check that another
+  signal ends (the out-of-memory killer's) is no kill and no failed
+  build: its `BAD` line says that it did not finish. A kani check is a
+  timeout too when Kani says that CBMC timed out (its own
+  `--harness-timeout`), and did not finish when Kani says that CBMC ran
+  out of memory or failed: Kani prints `VERIFICATION:- FAILED` for
+  each, and none is a kill. A kani check counts only when Kani says
+  that it checked the check's harness, once, and no other (its
+  `Checking harness` lines): a filter in a Cargo.toml's kani flags that
+  adds a harness, a package selection there that checks another crate's
+  harness of that name too, or KANI_ARGS that print no such line
+  (`--quiet`, `--log-file`), make the mutant BAD and stop the control.
+  A check answers for the crate it names, and for the test, module or
+  harness its line names, in its own copy, built in that copy's target
+  directory: the run stops with exit 2 before any check on a setting
+  that would have it answer for another crate, test, module or harness
+  too, read a tree outside its copy or build where the copies meet,
+  when a check of the kind that takes the setting runs. That is a
+  tracked link that leads into the port's own tree (also through links
+  outside it), or elsewhere from a copy than from the port (a target
+  that climbs above the tree's top, or leaves it through other links);
+  a package selection (`-p`, also in a cluster such as `-vp`,
+  `--package`, `--workspace`, `--all`, `--exclude`), a `--target-dir`,
+  a `--manifest-path` that is absolute or has a `..` part, or a `--`,
+  in `MUTANTS_CARGO_FLAGS` (test and build checks), `VERUS_CARGO_FLAGS`
+  (verus checks), `KANI_FLAGS` or `KANI_ARGS` (kani checks); a word in
+  `MUTANTS_CARGO_FLAGS` that is neither an option nor an option's
+  value, which `cargo test` would take as a test name; `--verify-root`,
+  `--verify-module`, `--verify-only-module`, `--verify-function` or
+  `--no-verify` in `VERUS_FLAGS`; for kani checks also a `--harness` or
+  any `--manifest-path` in their flags, a `KANI_MANIFEST` outside the
+  copy, and `package`, `workspace`, `exclude`, `target-dir` or
+  `manifest-path` in the kani flags (`workspace.metadata.kani.flags`,
+  `package.metadata.kani.flags`, `kani.flags`, in any form TOML writes
+  them, also as a key that carries its value after `=`, such as
+  `"package=x"`) of the manifest Kani reads, `KANI_MANIFEST` or else
+  `Cargo.toml`, which Kani puts before kani.sh's flags; a manifest it
+  cannot read as TOML stops it too. A mutant that leaves such a key in
+  that manifest, or one that is not TOML, is BAD before any of its kani
+  checks runs. Where the environment sets `CARGO_BUILD_BUILD_DIR`, each
+  copy builds in a build directory of its own.
+  It needs git and setsid. It prints `KILLED`, `SURVIVED`,
+  `EQUIVALENT`, `TIMEOUT` or `BAD` for each mutant, a table of theorem,
+  mutant and outcome, and a summary naming the commit and tree, and
+  exits 0 only when every mutant is killed by its KILL or equivalent.
+  `MUTANTS_BASE=<rev>`, else `VERUS_BASE=<rev>` (not `none`), runs
+  only the lists a change since it touches (the list, its theorem
+  file, or a file it edits; a renamed file counts under both names);
+  `MUTANTS_JOBS`
+  runs mutants at once in their own copies (each copy's control first,
+  side by side), and
+  `MUTANTS_SHARD`/`MUTANTS_SHARDS` split them. `MUTANTS_BASE`,
+  `MUTANTS_ARGS` (lists to run), `MUTANTS_SHARD` and `MUTANTS_SHARDS`
+  choose which mutants run, and the mutants targets take them only from the command
+  line or the environment: each target fails when a makefile sets one,
+  even to nothing, whose value would beat a check's own (the base it
+  passes as `VERUS_BASE`, the shard its foreach sets; an empty
+  `MUTANTS_SHARD =` with `MUTANTS_SHARDS =` would have each shard run
+  every mutant), and the kit sets and exports none of the four. Every mutant must be
+  named in its theorem's `## Mutants` section. `make
+  verus-mutants-check` runs no cargo: it checks each line's form and
+  that each edit still applies to the tree.
+- A check template, `templates/.chainguard/ci/mutants.yaml` (#284):
+  `mutants` runs the lists a pull request touches at its head, passing
+  its base as `VERUS_BASE`, on large-arm64 with verus.yaml's packages;
+  `mutants-check` runs `make verus-mutants-check` on every pull
+  request. Both are call checks, with lines in the template's
+  `ci/kit-calls.rules`. A port that splits `mutants` with a foreach of
+  `MUTANTS_SHARD` gives that check no call line.
+- A requested check template of its own,
+  `templates/.chainguard/requested/mutants-all.yaml` (#284), which a
+  port copies into `.chainguard/ci`: `mutants-all` runs `make
+  verus-mutants-all`, every list, in two shards
+  on request only (`ci/run:mutants-all`), with no call
+  line. It lives apart from `templates/.chainguard/ci`, whose checks
+  calls-test still holds to a call line for every kit target, and its
+  own test, `TestRequestedMutantsAll` (run by `kit-calls-test.sh` over
+  the real chainctl's output), holds it to every rule of a call check
+  but the request and its shard variables, and checks that its shards
+  cover every mutant once. The
+  theorem template's Mutants section names each mutant by its list's
+  name and cites the run's commit; AGENTS.md's Mutants rule points at
+  the list; the deps template's toolchain entry and `env/dev.yaml` name
+  mutants.yaml beside verus.yaml.
+- `make kit-calls` (`proved-port-calls`) counts `MUTANTS_` among the
+  kit's variables, which a call rule may not let a check set (#284).
+- kani.sh takes `KANI_EXACT=yes` (#284): `KANI_HARNESS` is then the
+  full name `kani.sh --list` prints, and that harness alone runs
+  (Kani's `--exact`), not every harness whose name holds it, as
+  `--harness` alone runs. Any other non-empty value, `yes` with no
+  `KANI_HARNESS`, `yes` with a `--harness` in `KANI_FLAGS` or the
+  arguments (`KANI_ARGS`), which would run another harness beside it,
+  and `yes` with a package selection there (`-p`, `--package`,
+  `--workspace`, `--all`, `--exclude`), which would run the harness of
+  that name in another crate too, exit 2. `proved-port.mk` exports it. kani.sh no longer expands a
+  flag word as a file pattern (`set -f`), so that check reads the words
+  the run passes on, wherever it runs. Under `KANI_FAIL_PATTERN` it
+  prints each harness's `Checking harness` line once, also when Kani
+  writes `Thread N: ` before it (harnesses side by side, `--jobs`), and
+  on a failure the log's tail without those lines.
 - The counter's lockfile (`kit/count/Cargo.lock`) moves its crates to
   their latest compatible releases: hashbrown 0.17.1 to 0.17.2, itoa
   1.0.18 to 1.0.19, memchr 2.8.3 to 2.8.4, serde, serde_core and
@@ -46,11 +188,49 @@ where it reports drift.
 1. Nothing to change. The verus checks show the summary once the pin
    moves; the proofs step of `verus.yaml` and its header stay as they
    are. A port that wants no summary sets `VERUS_SUMMARY =` in its
-   Makefile.
+   Makefile. A port with no `verus/mutants/` runs as before.
 2. Optional: a port whose verus check prints such a summary with a
    script of its own can drop that script and run `make verus` as the
    template's proofs step does.
 3. Nothing to change for the counter's lockfile moves.
+4. To run proof mutants in CI, copy
+   `/usr/share/proved-port/templates/.chainguard/ci/mutants.yaml` to
+   `.chainguard/ci/mutants.yaml`, with `{VERUS_RELEASE}`,
+   `{KANI_RELEASE}` and `{KIT_VERSION}` as verus.yaml has them (no Kani
+   package for a port without Kani). Its checks pass with nothing to
+   run until the first list. Add `call mutants verus-mutants` and
+   `call mutants-check verus-mutants-check` to `ci/kit-calls.rules`.
+   To run every list on request too, copy
+   `/usr/share/proved-port/templates/.chainguard/requested/mutants-all.yaml`
+   to `.chainguard/ci/mutants-all.yaml`, filled the same way, with no
+   call line. Add its packages to the development
+   sessions' environment if they are not there already. Once added,
+   `mutants` and `mutants-check` stay: Checks refuses a change that
+   deselects a check.
+5. Then write each theorem's mutants as `verus/mutants/<ID>.tsv` (the
+   header of `/usr/share/proved-port/make/mutants.sh` gives the form)
+   and run `make verus-mutants-check`: every mutant must appear as a
+   word in the theorem's `## Mutants` section. A port's own mutant
+   script, or a list for an interim check in the same form, moves to
+   the kit's runner by deleting the script and calling `make
+   verus-mutants VERUS_BASE="${CHAINGUARD_BASE_REVISION:?}"` from the
+   check, as the template's `mutants` does; a `MUTANTS_BASE`,
+   `MUTANTS_ARGS`, `MUTANTS_SHARD` or `MUTANTS_SHARDS` in the port's
+   Makefile goes, since the mutants targets fail it. A change to what a list's
+   checks read beyond the list, its theorem and its FILEs (a spec in
+   another file, a test, the Makefile) selects no list: run `make
+   verus-mutants VERUS_BASE=none` for it.
+6. The runner stops, with exit 2 and a line naming it, on a setting a
+   check cannot take (the header of
+   `/usr/share/proved-port/make/mutants.sh` lists them). A port whose
+   `make verus` needs `--workspace` or `--target-dir` in
+   `VERUS_CARGO_FLAGS` runs the mutants with `VERUS_CARGO_FLAGS` given
+   without it on the command line; a port whose manifest sets `package`
+   in its kani flags names those crates in `KANI_CRATES` instead. A
+   port whose tree tracks a link into its own checkout makes it
+   relative, and one whose `VERUS_FLAGS` select modules runs the
+   mutants with `VERUS_FLAGS` given without them: each verus check
+   names its module.
 
 ## 0.4.13
 

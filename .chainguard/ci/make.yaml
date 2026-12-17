@@ -11,7 +11,8 @@
 # and deviations.sh on their own, kit/known-cites-test.sh runs
 # known-cites.sh and ledger-active.sh (with git), kit/consumers-test.sh
 # runs consumers.sh (with cc and curl), kit/fuzz-diff-test.sh builds
-# fuzz-diff.c into a test driver (with cc),
+# fuzz-diff.c into a test driver (with cc), kit/mutants-test.sh runs
+# mutants.sh on a scratch port with a stub cargo (with git),
 # and kit/glibc-max-test.sh and kit/abi-elf-test.sh run glibc-max.sh
 # and abi-elf.sh on their own, in their own environments. No Verus or Kani
 # runs. busybox for the tools a port's checks have, make (GNU) for the
@@ -213,3 +214,30 @@ checks:
       # glibc (dladdr1, dlinfo) for the libraries and the driver.
       packages: [busybox, build-base]
     cmd: [sh, kit/fuzz-diff-test.sh]
+
+  mutants-test:
+    description: >-
+      kit/mutants-test.sh: kit/make/mutants.sh (make verus-mutants,
+      verus-mutants-all and verus-mutants-check) on a scratch git port
+      with a stub cargo and a stub kani.sh, each output spelled out:
+      kills by verus, kani, test, build and make checks; several edits,
+      escapes and the Nth of M occurrences; equivalent mutants and their
+      pass checks, a survivor, a timeout, a check that ignores TERM, one
+      that ends under its limit as the clock's second turns, one that
+      another signal ends (also as it confirms a kill); stale and no-op
+      edits, a check that does not reach the prover; Kani's own ends
+      and harness lines; kills the unmutated copy does not confirm
+      (also where the KILL check uses up a PASS check's state);
+      symbolic and hard links a check makes out of the copy, and
+      untracked files; malformed lines, a mutant its theorem lacks; a
+      failing control run (also one that fails only when run again,
+      after every check ran once, or on one job's copy); --check,
+      --changed and renames, jobs, shards and usage, with BusyBox's
+      tools.
+    trigger: [presubmit, postsubmit]
+    timeout: 5m
+    environment:
+      # BusyBox's tools as a port's checks have, git for the scratch
+      # port and its diffs, and make for the make checks.
+      packages: [busybox, git, make]
+    cmd: [sh, kit/mutants-test.sh]

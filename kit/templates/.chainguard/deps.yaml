@@ -80,11 +80,11 @@ updates:
     Move the Rust toolchain, Verus and Kani together. These pins move as a
     set: the Wolfi rust-1.NN stream every .chainguard/ci file and
     .chainguard/ci/env/dev.yaml names (every check but msrv); the `verus~`
-    package version in .chainguard/ci/verus.yaml and env/dev.yaml, and the
-    exact vstd version in the root Cargo.toml's [workspace.dependencies]
+    package version in .chainguard/ci/verus.yaml, mutants.yaml,
+    mutants-all.yaml (where the port copied it) and env/dev.yaml, and the exact vstd version in the root Cargo.toml's [workspace.dependencies]
     with its Cargo.lock entries, which must be the vstd that Verus release
     names (`cargo update -p vstd --precise`); and the `kani~` package
-    version in the same two files and the release the Kani records under
+    version in the same files and the release the Kani records under
     verus/seams/ name. The Wolfi verus and kani packages are built against
     one rust stream: pick the newest Verus whose Wolfi package exists, take
     the rust stream it needs, and the newest Kani built for that stream. If
