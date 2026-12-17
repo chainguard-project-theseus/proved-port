@@ -97,7 +97,10 @@ where it reports drift.
   port this repository holds has any of these in its own tree. An
   exported `CDPATH` no longer reaches the script's `cd` calls, which
   with the default target directory could send its build elsewhere or
-  break the wrapper's path before cargo ran.
+  break the wrapper's path before cargo ran, and a `NOALIAS_TARGET_DIR`
+  with a `..` after a symlink is taken as `mkdir` and cargo take it
+  (the script's `cd` into it is physical, `cd -P`), where busybox sh's
+  logical `cd` dropped the `..` by name and could stop the run.
 - `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
   and later pass every rustc themselves,
   `--force-warn=unused_crate_dependencies` (which leaves unsafe_code's

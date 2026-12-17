@@ -709,8 +709,11 @@ for b in $builds; do
   # caller's flags (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, a cargo
   # configuration's rustflags), which rustc gets all the same, so the
   # wrapper (above) refuses that compile.
+  # cd -P: mkdir -p and cargo take a `..` after a symlink in the target
+  # directory as the kernel does, where a logical cd (busybox sh's)
+  # drops it by name and would look for another directory, or none.
   mkdir -p "$target"
-  tw=$(cd "$target" && pwd)/noalias-rustc-wrapper
+  tw=$(cd -P "$target" && pwd)/noalias-rustc-wrapper
   cp -f "$wrapper" "$tw"
   : >"$work/stamp"
   : >"$work/incremental"

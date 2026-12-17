@@ -66,6 +66,8 @@
 #     gives the same verdict;
 #   - an exported CDPATH whose entry holds a directory named target does
 #     not move the default target directory or break the wrapper's path;
+#   - a NOALIAS_TARGET_DIR with a `..` after a symlink is the directory
+#     mkdir and cargo take, not the one with the `..` dropped by name;
 #   - NOALIAS_CARGO_FLAGS reach cargo: from the fixture's parent, with
 #     --manifest-path, the same verdict;
 #   - a library that builds an rlib only (IR named CRATE-HASH.ll);
@@ -347,6 +349,21 @@ has cdpath "$flagged"
   || { cat "$tmp/cdpath" >&2; fail "cdpath: the build wrote into CDPATH's target directory"; }
 rm -r "$tmp/cdpath-dir"
 echo "ok an exported CDPATH does not move the target directory or break the wrapper's path"
+
+# A target directory through a symlink and then `..`: mkdir -p and cargo
+# take the `..` after the symlink (the kernel's path), where a logical
+# cd (busybox sh's) would drop it by name, find no $tmp/tl/out and stop
+# the run before cargo. noalias.sh's cd -P goes where mkdir went.
+mkdir -p "$tmp/tl" "$tmp/tl-real/c"
+ln -s "$tmp/tl-real/c" "$tmp/tl/link"
+run target-link 1 NOALIAS_TARGET_DIR="$tmp/tl/link/../out"
+has target-link "$flagged"
+[ -x "$tmp/tl-real/out/noalias-default/noalias-rustc-wrapper" ] \
+  || { cat "$tmp/target-link" >&2; fail "target-link: no wrapper in the target directory the kernel's path names"; }
+[ ! -e "$tmp/tl/out" ] \
+  || { cat "$tmp/target-link" >&2; fail "target-link: the run made the target directory with .. dropped by name"; }
+rm -r "$tmp/tl" "$tmp/tl-real"
+echo "ok a target directory through a symlink and .. is the one mkdir and cargo take"
 
 run opt0 1 CARGO_PROFILE_RELEASE_OPT_LEVEL=0
 has opt0 "$flagged"
