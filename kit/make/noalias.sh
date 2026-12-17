@@ -28,11 +28,25 @@
 # test shows LTO's effect; the setting stays, as challoc has it, for a
 # rustc whose IR is not. Before LLVM passes matters: they add
 # `readonly` to a `&mut self` that only reads, which the scan would then
-# list as a `&self` (noalias-test shows it). The IR is
+# list as a `&self` (noalias-test shows it). Incremental compilation is
+# off (`CARGO_INCREMENTAL=0`), so the build writes every codegen unit's
+# IR afresh rather than link it from its cache, and a compile of the
+# library whose rustc still gets `-C incremental=DIR` (from RUSTFLAGS,
+# CARGO_ENCODED_RUSTFLAGS or a cargo configuration's rustflags) is
+# refused. So is a run with RUSTC_WORKSPACE_WRAPPER unset whose cargo
+# configuration could set build.rustc-workspace-wrapper, which
+# noalias.sh's own wrapper would replace (a cargo configuration file
+# cargo would read, a --config, CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER);
+# one in RUSTC_WORKSPACE_WRAPPER (set, even empty) runs inside it, a
+# relative path taken from the directory cargo starts in. Before each
+# build the crate's IR files go from every out directory that is not a
+# build script's, so only IR the build writes is scanned. The IR is
 # NOALIAS_CRATE[-HASH].ll (no hash for a cdylib or dylib), or one
 # NOALIAS_CRATE[-HASH].*.rcgu.ll file for each codegen unit when the
 # release profile has more than one, in release/deps, or in
-# TRIPLE/release/deps for each target the build names; each target's IR
+# TRIPLE/release/deps for each target the build names (from cargo 1.100
+# on, in the out directory of the library's unit,
+# release/build/PACKAGE/HASH/out, or under TRIPLE/); each target's IR
 # is scanned on its own and must pass on its own (its lines then name
 # it). Each inherent method of the type
 # that rustc emits out of line then has its own `define` (methods, below,
@@ -80,6 +94,10 @@
 # A setting missing or malformed refuses the run (exit 2) before any
 # build.
 set -eu
+# An exported CDPATH would send a cd of a relative directory (PORT_ROOT,
+# the default target directory) through its entries, and the shell then
+# prints the directory it went to, into a $(cd ... && pwd) as well.
+unset CDPATH
 
 me=noalias.sh
 self_test_only=
@@ -414,56 +432,351 @@ cd "$root"
 tname=${ty##*::}
 pat=$(pattern "$crate" "$ty")
 base=${NOALIAS_TARGET_DIR:-target}
+# libdir DIR: DIR may hold the library's outputs: a deps directory (a
+# cargo before 1.100), or, from cargo 1.100 on, the out directory of a
+# unit of the library (build/PACKAGE/HASH/out, whose
+# HASH/fingerprint has a lib-CRATE file), not that of a build script or
+# its run.
+libdir() {
+  [ -d "$1" ] || return 1
+  case $1 in
+    */deps) return 0 ;;
+  esac
+  [ -e "${1%/out}/fingerprint/lib-$crate" ]
+}
+# The RUSTC_WORKSPACE_WRAPPER each build runs the library's rustc (and
+# any other member's) through: it refuses a compile whose rustc gets
+# `-C incremental=DIR` (written -Cincremental=, --codegen incremental=,
+# --codegen=incremental=, --C incremental= or --C=incremental=, or
+# grouped after other short options, as -OCincremental= or -gOC
+# incremental=, also in an @FILE argument file), which the caller's
+# flags or cargo configuration can pass and CARGO_INCREMENTAL=0 does not
+# take out. It logs the flag to NOALIAS_INCR_LOG and fails the compile;
+# otherwise it runs the caller's RUSTC_WORKSPACE_WRAPPER, if any, as
+# cargo would have. Each build copies it to its target directory and
+# runs it from there: cargo hashes the wrapper's path into
+# the library's unit, so a path new on each run would put each run's
+# outputs in a new build/PACKAGE/HASH.
+# Cargo takes a RUSTC_WORKSPACE_WRAPPER that holds a `/` (or a `\`) as a
+# path from the directory it starts in, this one, and one without as a
+# program to look up in PATH. The wrapper runs the caller's from rustc's
+# directory, which cargo sets to the workspace's root, so a relative one
+# is made absolute here, against the physical directory cargo would get.
+# pd is that directory, read with a sentinel after pwd's output: $(pwd -P)
+# alone drops trailing newlines, so a directory whose name ends in one
+# would be taken as another.
+nl='
+'
+pd=$(pwd -P && echo .) || refuse "cannot read the physical path of the directory it runs in"
+pd=${pd%.}
+pd=${pd%"$nl"}
+inner=${RUSTC_WORKSPACE_WRAPPER-}
+case $inner in
+  /*) ;;
+  */* | *\\*) inner=$pd/$inner ;;
+esac
+# A workspace wrapper the cargo configuration sets
+# (build.rustc-workspace-wrapper) is not run: the RUSTC_WORKSPACE_WRAPPER
+# environment variable noalias.sh sets replaces it, as any such variable
+# does, so the IR would not be that of the library the port ships (one
+# that adds a --cfg, say). Stable cargo has no command that prints the
+# setting, and noalias.sh does not parse TOML (a key may be quoted, hold
+# escapes, sit in an inline table after a string with a `#`, or come
+# from a file an include key names), so the run is refused whenever the
+# caller's environment does not set RUSTC_WORKSPACE_WRAPPER (which
+# outranks the configuration for cargo too, even empty) and the cargo
+# configuration could set it: CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER is
+# non-empty, a .cargo/config.toml or .cargo/config is here, in a parent
+# of this directory's physical path or in CARGO_HOME, or the cargo flags
+# have a --config. The caller then sets RUSTC_WORKSPACE_WRAPPER to the
+# configured wrapper, or empty for none, and the wrapper below runs it.
+# CARGO_HOME is cargo's (empty is unset), or HOME/.cargo, taken as cargo
+# takes it: a relative one from the physical directory cargo starts in,
+# and its `.` and `..` dropped by name, not resolved
+# (CARGO_HOME=/tmp/missing/../cargo is /tmp/cargo), and as given too,
+# for a cargo that leaves the `..` to the system (which takes it after
+# a symlink, so through one it names another directory). With HOME
+# empty or unset as well, cargo takes the account's home directory from the
+# password database, which a BusyBox guest may have no getent to read,
+# so that run is refused too, as is one whose CARGO_HOME (or HOME, when
+# it is the one taken), made absolute, holds a newline, and one whose
+# physical directory (pd) holds a newline anywhere, at the end of a name
+# included, since the walk up from it could not name its parents. A
+# configuration file already found here or above settles the refusal,
+# and the home configuration is then not looked up.
+# lexical PATH: PATH as cargo takes it, from the physical directory when
+# it is relative, with `.` and `..` components dropped by name (`..` at
+# the root stays there).
+lexical() {
+  case $1 in
+    /*) set -- "$1" ;;
+    *) set -- "$pd/$1" ;;
+  esac
+  printf '%s\n' "$1" | awk -F/ '{
+    n = 0
+    for (i = 1; i <= NF; i++) {
+      if ($i == "" || $i == ".") continue
+      if ($i == "..") { if (n > 0) n--; continue }
+      s[++n] = $i
+    }
+    o = ""
+    for (i = 1; i <= n; i++) o = o "/" s[i]
+    print (o == "" ? "/" : o)
+  }'
+}
+if [ -z "${RUSTC_WORKSPACE_WRAPPER+set}" ]; then
+  wwset=
+  [ -z "${CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER-}" ] || wwset=CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER
+  # Cargo walks up from the physical directory it runs in, not from a
+  # path through a symlink. One whose physical path holds a newline is
+  # refused: dirname's output, read through $(...), would lose one at
+  # the end of a parent's name, and a relative CARGO_HOME made absolute
+  # against it would hold one too.
+  if [ -z "$wwset" ]; then
+    case $pd in
+      *"$nl"*) refuse "the physical path of the directory cargo starts in holds a newline, so noalias.sh cannot walk its parents for a cargo configuration file that could set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace: run it from a directory whose path has none, or set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own" ;;
+    esac
+  fi
+  d=$pd
+  while [ -z "$wwset" ]; do
+    for c in "$d/.cargo/config.toml" "$d/.cargo/config"; do
+      [ -n "$wwset" ] || [ ! -e "$c" ] || wwset=$c
+    done
+    [ "$d" != / ] || break
+    d=$(dirname "$d")
+  done
+  # The home configuration, looked up only while nothing above has been
+  # found. It is refused unread when neither CARGO_HOME nor HOME is set,
+  # or when the path, made absolute, holds a newline, which lexical's awk
+  # would split into records of its own and so name another directory.
+  if [ -z "$wwset" ]; then
+    if [ -n "${CARGO_HOME-}" ]; then
+      hv=CARGO_HOME ch=$CARGO_HOME
+    elif [ -n "${HOME-}" ]; then
+      hv=HOME ch=$HOME/.cargo
+    else
+      refuse "neither CARGO_HOME nor HOME is set (or both are empty), so cargo reads its home configuration from the account's home directory in the password database, which noalias.sh does not look up, and that configuration can set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace: set CARGO_HOME or HOME, or set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own"
+    fi
+    case $ch in
+      /*) ;;
+      *) ch=$pd/$ch ;;
+    esac
+    case $ch in
+      *"$nl"*) refuse "$hv, as cargo takes it (from the physical directory when relative), holds a newline, so noalias.sh cannot tell whether a cargo home configuration there could set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace: set $hv to a path without one, or set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own" ;;
+    esac
+    # The path as given is checked as well as the lexical one: cargo
+    # 1.100.1 drops the `..` by name, but a cargo that joins CARGO_HOME
+    # without normalizing it leaves the `..` to the system, which takes
+    # it after a symlink (/a/link/../ch, link to /b/c, is /b/ch).
+    raw=$ch
+    ch=$(lexical "$ch")
+    for c in "${ch%/}/config.toml" "${ch%/}/config" "${raw%/}/config.toml" "${raw%/}/config"; do
+      [ -n "$wwset" ] || [ ! -e "$c" ] || wwset=$c
+    done
+  fi
+  # The cargo flags, split into words as cargo gets them.
+  for b in $builds; do
+    [ -z "$wwset" ] || break
+    eval "f=\"\${NOALIAS_CARGO_FLAGS-} \${NOALIAS_FLAGS_$b-}\""
+    # shellcheck disable=SC2086 # the flags are word lists
+    for w in $f; do
+      case $w in
+        --config | --config=*) wwset="a --config in the cargo flags of build $b"; break ;;
+      esac
+    done
+  done
+  [ -z "$wwset" ] || refuse "the cargo configuration ($wwset) can set build.rustc-workspace-wrapper, which the RUSTC_WORKSPACE_WRAPPER noalias.sh builds with would replace, so the IR scanned would not be the library the port ships, and noalias.sh does not read cargo's configuration to tell: set RUSTC_WORKSPACE_WRAPPER in the environment (to that wrapper, or empty for none), and noalias.sh runs it inside its own"
+fi
+wrapper=$work/rustc-no-incremental
+cat >"$wrapper" <<'WRAPPER'
+#!/bin/sh
+# noalias.sh's RUSTC_WORKSPACE_WRAPPER: cargo runs it as
+# `WRAPPER RUSTC ARGS...` for each workspace member.
+refuse() {
+  echo "$1${2:+ ($2)}" >>"$NOALIAS_INCR_LOG"
+  echo "noalias.sh: ${CARGO_PKG_NAME:-a member}'s rustc gets $1 (${2:-incremental compilation})" >&2
+  exit 1
+}
+# check ARG: refuse ARG if it turns incremental compilation on. cg is
+# set after a -C, --C or --codegen whose option is the next argument.
+cg=
+check() {
+  if [ -n "$cg" ]; then
+    case $1 in
+      incremental | incremental=*) refuse "$cg $1" ;;
+    esac
+    # A cg set by an argument that only ends in C (below) may not have
+    # taken this one as its option, so it is checked as an argument too.
+    cg=
+  fi
+  case $1 in
+    # rustc's option parser also takes a one-letter option written as a
+    # long one: --C incremental=DIR and --C=incremental=DIR are -C's.
+    -C | --codegen | --C) cg=$1 ;;
+    --codegen=incremental | --codegen=incremental=* | --C=incremental | --C=incremental=*) refuse "$1" ;;
+    --*) ;;
+    # rustc's option parser takes short options grouped in one argument:
+    # -OCincremental=DIR is -O and -C incremental=DIR, and -gOC takes
+    # the -C's option from the next argument. Any single-dash argument
+    # that ends in Cincremental or holds Cincremental= is refused, and
+    # one that ends in C has its next argument read as a -C option, even
+    # where the C is in the value of an option before it (-LCincremental=
+    # is refused too).
+    -*Cincremental | -*Cincremental=*) refuse "$1" ;;
+    -?*C) cg=$1 ;;
+  esac
+}
+for a in "$@"; do
+  case $a in
+    @*)
+      # rustc reads an @FILE argument as the arguments FILE holds, one a
+      # line. One it cannot read is refused.
+      [ -f "${a#@}" ] && [ -r "${a#@}" ] || refuse "$a" "an argument file noalias.sh cannot read, so it cannot tell whether it turns incremental compilation on"
+      while IFS= read -r l || [ -n "$l" ]; do
+        check "${l%"$(printf '\r')"}"
+      done <"${a#@}"
+      ;;
+    *) check "$a" ;;
+  esac
+done
+if [ -n "${NOALIAS_INNER-}" ]; then
+  exec "$NOALIAS_INNER" "$@"
+fi
+exec "$@"
+WRAPPER
+chmod +x "$wrapper"
 for b in $builds; do
   flags=
   eval "flags=\${NOALIAS_FLAGS_$b-}"
   target=$base/noalias-$b
-  # The library's outputs in deps/: release/deps, or TRIPLE/release/deps
-  # when the build names a target (--target, CARGO_BUILD_TARGET, a
-  # [build] target).
+  # The library's outputs: in release/deps, or TRIPLE/release/deps when
+  # the build names a target (--target, CARGO_BUILD_TARGET, a [build]
+  # target), with a cargo before 1.100; from cargo 1.100 on (its build
+  # directory layout), in release/build/PACKAGE/HASH/out (or under
+  # TRIPLE/), one HASH directory per unit. Of those, only the library's
+  # units hold its outputs: the ones whose fingerprint directory has a
+  # lib-CRATE file; another HASH's out is a build script's OUT_DIR, whose
+  # files stay.
   # Those of an earlier run go first, its IR with them: cargo then
   # compiles the library again rather than take it as fresh (it does not
   # know the IR is an output, and would write none), and a codegen unit
   # this build does not write is not scanned. Its dependencies stay
   # built. cargo names them CRATE-HASH, or CRATE alone for a library
   # that builds a cdylib or dylib.
-  for deps in "$target/release/deps" "$target"/*/release/deps; do
-    [ ! -d "$deps" ] || rm -f "$deps/$crate".* "$deps/$crate"-* "$deps/lib$crate".* "$deps/lib$crate"-*
+  # Any other out directory loses the crate's IR files too (CRATE.ll,
+  # CRATE-*.ll, CRATE.*.rcgu.ll), unless its fingerprint marks it a
+  # build script's (build-script-NAME) or its run's
+  # (run-build-script-NAME), whose files stay: one with no fingerprint
+  # (a build interrupted after rustc wrote its IR, or a build directory
+  # restored from a cache) may be the library's, which cargo builds
+  # there again, and IR left there from an earlier build (a codegen unit
+  # this build does not write, a whole-crate .ll) would be scanned with
+  # this build's, whatever its time. A build script whose fingerprint is
+  # gone is run again by cargo, so it writes its files again.
+  for deps in "$target/release/deps" "$target"/*/release/deps "$target/release/build"/*/*/out "$target"/*/release/build/*/*/out; do
+    [ -d "$deps" ] || continue
+    if libdir "$deps"; then
+      rm -f "$deps/$crate".* "$deps/$crate"-* "$deps/lib$crate".* "$deps/lib$crate"-*
+      continue
+    fi
+    bs=
+    for fp in "${deps%/out}"/fingerprint/build-script-* "${deps%/out}"/fingerprint/run-build-script-*; do
+      [ ! -e "$fp" ] || bs=1
+    done
+    [ -n "$bs" ] || rm -f "$deps/$crate".ll "$deps/$crate"-*.ll "$deps/$crate".*.rcgu.ll
   done
   # -C opt-level=3, after the profile's: rustc marks parameters noalias
   # and readonly only when it optimizes, so with opt-level 0 (a profile,
   # or CARGO_PROFILE_RELEASE_OPT_LEVEL) no &mut self would be noalias,
   # and the run would pass on IR that shows nothing.
+  # The cleanup above is what keeps an earlier build's IR out of the
+  # scan, whatever its time. As a second guard, only files newer than a
+  # stamp made just before the build and not newer than one made just
+  # after it are scanned, and a target with both a whole-crate .ll and
+  # .rcgu.ll files (one build writes one kind, never both) is refused,
+  # so IR written into the library's out directory by something else
+  # during the build cannot pass unseen either. test -nt (busybox's, as
+  # find -newer) compares whole seconds, so the build starts a second
+  # after the first stamp: a file written before it is never newer than
+  # it, one written by the build always is, and none written by the
+  # build is newer than the second.
+  # CARGO_INCREMENTAL=0 outranks a profile's incremental (or the
+  # caller's CARGO_INCREMENTAL): with incremental compilation, rustc
+  # hard-links a reused codegen unit's .rcgu.ll from its incremental
+  # cache, which keeps the cache's older time, so a rerun would find no
+  # IR, or only the recompiled units', newer than the first stamp.
+  # CARGO_INCREMENTAL does not reach a `-C incremental=DIR` in the
+  # caller's flags (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, a cargo
+  # configuration's rustflags), which rustc gets all the same, so the
+  # wrapper (above) refuses that compile.
+  # cd -P: mkdir -p and cargo take a `..` after a symlink in the target
+  # directory as the kernel does, where a logical cd (busybox sh's)
+  # drops it by name and would look for another directory, or none.
+  # The physical path is read with a sentinel, as pd is: a symlink in
+  # the target directory may name a directory whose name ends in a
+  # newline, which $(cd -P ... && pwd) alone would drop.
+  mkdir -p "$target"
+  tw=$(cd -P "$target" && pwd && echo .)
+  tw=${tw%.}
+  tw=${tw%"$nl"}/noalias-rustc-wrapper
+  cp -f "$wrapper" "$tw"
+  : >"$work/stamp"
+  : >"$work/incremental"
+  sleep 1
   # shellcheck disable=SC2086 # the flags are word lists
-  CARGO_PROFILE_RELEASE_LTO=false CARGO_TARGET_DIR=$target cargo rustc --release --locked --lib -q ${NOALIAS_CARGO_FLAGS-} $flags -- --emit=llvm-ir -C no-prepopulate-passes -C opt-level=3
-  # The IR, in each deps directory (one per target the build names):
-  # CRATE[-HASH].ll, or with several codegen units one
-  # CRATE[-HASH].*.rcgu.ll each, chosen for each directory on its own,
+  NOALIAS_INCR_LOG=$work/incremental NOALIAS_INNER=$inner RUSTC_WORKSPACE_WRAPPER=$tw \
+    CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_TARGET_DIR=$target \
+    cargo rustc --release --locked --lib -q ${NOALIAS_CARGO_FLAGS-} $flags -- --emit=llvm-ir -C no-prepopulate-passes -C opt-level=3 || {
+    st=$?
+    if [ -s "$work/incremental" ]; then
+      echo "$b: rustc gets $(sort -u "$work/incremental" | tr '\n' ';' | sed 's/;$//; s/;/; /g'): with incremental compilation rustc links a reused codegen unit's IR from its cache, with the cache's older time, so the scan would miss that unit; take it out of RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS or the cargo configuration's rustflags" >&2
+      exit 1
+    fi
+    exit $st
+  }
+  : >"$work/built"
+  # The IR, for each target the build names (release, or
+  # TRIPLE/release), in its deps directory or its library's out
+  # directories: CRATE[-HASH].ll, or with several codegen units one
+  # CRATE[-HASH].*.rcgu.ll each, chosen for each target on its own,
   # since two targets may differ in codegen units. Only this build's are
-  # left.
+  # taken (newer than the first stamp, not newer than the second), and a
+  # target with both kinds among them is refused.
   # Each target is scanned on its own and must pass on its own: its own
   # &mut self witness, its own noundef, since targets may differ in
   # rustflags and cfg. One line of $work/targets per target with IR: its
   # name (host, or the triple) and its files.
   : >"$work/targets"
-  for deps in "$target/release/deps" "$target"/*/release/deps; do
+  for rel in "$target/release" "$target"/*/release; do
     whole=
     units=
-    for f in "$deps/$crate".ll "$deps/$crate"-*.ll "$deps/$crate".*.rcgu.ll; do
-      [ -s "$f" ] || continue
-      case ${f##*/} in
-        *.rcgu.ll) units=$units${units:+ }$f ;;
-        *) whole=$whole${whole:+ }$f ;;
-      esac
+    for deps in "$rel/deps" "$rel/build"/*/*/out; do
+      libdir "$deps" || continue
+      for f in "$deps/$crate".ll "$deps/$crate"-*.ll "$deps/$crate".*.rcgu.ll; do
+        [ -s "$f" ] && [ "$f" -nt "$work/stamp" ] && [ ! "$f" -nt "$work/built" ] || continue
+        case ${f##*/} in
+          *.rcgu.ll) units=$units${units:+ }$f ;;
+          *) whole=$whole${whole:+ }$f ;;
+        esac
+      done
     done
+    # One build writes either one whole-crate .ll or a set of .rcgu.ll
+    # files for a target, never both, so when both are here one kind was
+    # written there during the build by something other than this
+    # build's rustc (the cleanup above took out any earlier build's).
+    # Which kind cannot be told, so the run refuses rather than choose.
+    if [ -n "$whole" ] && [ -n "$units" ]; then
+      echo "$b: both a whole-crate .ll ($whole) and per-unit .rcgu.ll files for $crate under $rel: one build writes only one kind, so some are not this build's; remove $target and run again" >&2
+      exit 1
+    fi
     f=${whole:-$units}
-    t=${deps#"$target"/}
-    t=${t%/release/deps}
-    [ "$t" != release/deps ] || t=host
+    t=${rel#"$target"/}
+    t=${t%/release}
+    [ "$t" != release ] || t=host
     [ -z "$f" ] || printf '%s %s\n' "$t" "$f" >>"$work/targets"
   done
   [ -s "$work/targets" ] || {
-    echo "$b: no LLVM IR for $crate in $target/release/deps or $target/*/release/deps (is NOALIAS_CRATE the library's crate name?)" >&2
+    echo "$b: no LLVM IR for $crate in $target/release/deps or $target/*/release/deps, or in the library's $target/release/build/*/*/out or $target/*/release/build/*/*/out (is NOALIAS_CRATE the library's crate name?)" >&2
     exit 1
   }
   label=$b

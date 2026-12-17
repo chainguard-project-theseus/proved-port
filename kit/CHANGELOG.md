@@ -40,6 +40,77 @@ where it reports drift.
   serde_derive 1.0.229 to 1.0.230, serde_json 1.0.154 to 1.0.157, syn
   3.0.9 to 3.0.10, toml 1.2.1 to 1.2.3 and toml_parser 1.1.5 to 1.1.7.
   What the counter reports is unchanged.
+- `make noalias` finds the library's LLVM IR with cargo 1.100 (Wolfi's
+  rust-1.100) and later. That cargo's build directory layout writes
+  each unit's outputs to `release/build/PACKAGE/HASH/out` (or
+  `TRIPLE/release/build/PACKAGE/HASH/out`) instead of `release/deps`,
+  so with 0.4.13 and earlier every build failed with `no LLVM IR for
+  CRATE`. It now reads, and clears before each build, the out
+  directories of the library's units (those whose fingerprint has a
+  `lib-CRATE` file) as well as `deps/`, so an older cargo works as
+  before. A build script's `OUT_DIR`, a sibling there (its fingerprint
+  has a `build-script-NAME` or `run-build-script-NAME` file), is neither
+  scanned nor cleared. Every other out directory, one with no
+  fingerprint included (an interrupted build, or a build directory
+  restored from a cache), loses the crate's IR files (`CRATE.ll`,
+  `CRATE-*.ll`, `CRATE.*.rcgu.ll`) before each build, so an earlier
+  build's whole-crate `.ll` or a codegen unit the build does not write
+  cannot decide the verdict, whatever its time. As a second guard, only
+  IR newer than a stamp made a second before the build and not newer
+  than one made right after it is scanned (each build takes a second
+  longer), and a target with both a whole-crate `.ll` and per-unit
+  `.rcgu.ll` files is refused (`both a whole-crate .ll ... and per-unit
+  .rcgu.ll files`; remove the build's target directory and run again),
+  since one build writes only one kind. Its builds run with
+  `CARGO_INCREMENTAL=0`, which outranks a profile's
+  `incremental = true`, so every codegen unit's IR is written afresh
+  rather than linked from the incremental cache with an older time. A
+  `-C incremental=DIR` that rustc still gets from RUSTFLAGS,
+  CARGO_ENCODED_RUSTFLAGS or a cargo configuration's rustflags, however
+  it is written (also grouped after other short options, as
+  `-OCincremental=DIR` or `-gOC incremental=DIR`, or as rustc's long
+  spelling of `-C`, `--C incremental=DIR` or `--C=incremental=DIR`), is
+  refused (through
+  a `RUSTC_WORKSPACE_WRAPPER` it copies into the build's target
+  directory, which runs the caller's own
+  `RUSTC_WORKSPACE_WRAPPER` environment variable, if any, a relative
+  path in it taken from the directory cargo starts in, as cargo takes
+  it), rather than scanning only the codegen units rustc recompiled, as
+  is an @FILE argument file it cannot read. That variable replaces a
+  `build.rustc-workspace-wrapper` set in the cargo configuration, which
+  would no longer run, so the IR scanned might not be the library the
+  port ships. noalias.sh does not parse cargo's configuration, so with
+  `RUSTC_WORKSPACE_WRAPPER` unset a run is refused before any build
+  whenever that configuration could set it: a `.cargo/config.toml` or
+  `.cargo/config` exists in the port or a parent of its physical
+  directory, as cargo walks them, or in `CARGO_HOME` (`HOME/.cargo`
+  when it is unset; a relative one taken from the directory cargo
+  starts in and its `..` dropped by name, as cargo 1.100 takes it, and
+  also as given, for a cargo that leaves the `..` to the system, which
+  through a symlink names another directory), whatever
+  it holds; neither `CARGO_HOME` nor `HOME` is set (cargo then reads
+  the home directory from the password database, which noalias.sh does
+  not look up); the `CARGO_HOME` or `HOME` taken, made absolute, holds
+  a newline, or the physical path of the directory it runs in does (at
+  the end of a name too); `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set; or
+  `NOALIAS_CARGO_FLAGS` or `NOALIAS_FLAGS_<NAME>` has a `--config`. No
+  port this repository holds has any of these in its own tree. An
+  exported `CDPATH` no longer reaches the script's `cd` calls, which
+  with the default target directory could send its build elsewhere or
+  break the wrapper's path before cargo ran, and a `NOALIAS_TARGET_DIR`
+  with a `..` after a symlink is taken as `mkdir` and cargo take it
+  (the script's `cd` into it is physical, `cd -P`), where busybox sh's
+  logical `cd` dropped the `..` by name and could stop the run. The
+  physical path it lands in keeps a trailing newline (a symlink in the
+  target directory may name a directory whose name ends in one).
+- `make lint-unsafe` lets through the one `--force-warn` cargo 1.100
+  and later pass every rustc themselves,
+  `--force-warn=unused_crate_dependencies` (which leaves unsafe_code's
+  level alone), written either way, also in an @FILE argument file.
+  With 0.4.13 and earlier every member's compile on that cargo was
+  refused as getting a flag that outranks `-Funsafe_code`. Any other
+  `--force-warn` (of unsafe_code, a group, or with no lint after it) is
+  still refused, as is `--cap-lints`.
 
 ### Porting notes
 
@@ -51,6 +122,26 @@ where it reports drift.
    script of its own can drop that script and run `make verus` as the
    template's proofs step does.
 3. Nothing to change for the counter's lockfile moves.
+4. A port on rust-1.99 or older changes nothing for `make noalias` and
+   `make lint-unsafe`, unless cargo would read a configuration file for
+   it: the port's own `.cargo/config.toml` (each port keeps its own for
+   its code alignment pin, as the template's CONTRIBUTING.md says), one
+   in a parent directory, or one in `CARGO_HOME` (by default
+   `~/.cargo/config.toml`, which many developers have), or
+   `CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER` is set, or `NOALIAS_CARGO_FLAGS`
+   or `NOALIAS_FLAGS_<NAME>` hold a `--config`, or neither `CARGO_HOME`
+   nor `HOME` is set. `make noalias` then refuses to run, so most ports
+   set `RUSTC_WORKSPACE_WRAPPER` in the environment of `make noalias`,
+   to the configured wrapper or empty for none (noalias.sh runs it
+   inside its own wrapper). For none, the port's Makefile has
+   `noalias: export RUSTC_WORKSPACE_WRAPPER :=`.
+   A port moving to rust-1.100 or later moves its pin to 0.4.14 first,
+   or in the same change as its rust stream, as 0.3.1's note 1 lists
+   (`PROVED_PORT_VERSION` and every `theseus-proved-port~` pin), once
+   the 0.4.14 package is out: on an older kit, `make noalias` fails with
+   `no LLVM IR` and `make lint-unsafe` refuses
+   `--force-warn=unused_crate_dependencies`. Then run both targets on
+   the new toolchain.
 
 ## 0.4.13
 
